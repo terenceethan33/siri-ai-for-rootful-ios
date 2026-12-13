@@ -8,7 +8,7 @@
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
 
 // -----------------------------------------------------------------------------
-// Private Siri / AssistantServices Interfaces (iOS 15.0.0 - 16.0.0)
+// Private Siri / AssistantServices / SiriUI Interfaces (iOS 15.0.0 - 16.0.0)
 // -----------------------------------------------------------------------------
 
 @interface AFRequestInfo : NSObject
@@ -19,13 +19,16 @@
 - (NSString *)bestTextInterpretation;
 @end
 
-@interface SAUIUserUtteranceView : UIView
+@interface SAUIUserUtteranceView : NSObject
 @property (nonatomic, copy) NSString *text;
 @end
 
-@interface SAUIAssistantUtteranceView : UIView
+@interface SAUIAssistantUtteranceView : NSObject
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *speakableText;
+@end
+
+@interface SiriUIAssistantUtteranceView : UIView
 @end
 
 @interface AFUISiriSession : NSObject
@@ -61,7 +64,8 @@ static NSString *gLastHandledQuery = nil;
 static NSDate *gLastHandledDate = nil;
 static NSDate *gSuppressAppleSiriUntil = nil;
 static UIWindow *gAlertWindow = nil;
-__weak static SAUIAssistantUtteranceView *gLastAssistantView = nil;
+__weak static UIView *gLastSiriBubbleView = nil;
+static NSString *gLatestGeminiReply = nil;
 static NSTimer *gDebounceTimer = nil;
 static NSString *gPendingQuery = nil;
 
@@ -182,28 +186,39 @@ static void speakTextIfEnabled(NSString *text) {
 // Siri Text Box Update (with Alert Fallback)
 // -----------------------------------------------------------------------------
 
-static void updateLabelsInView(UIView *view, NSString *text) {
+static BOOL updateLabelsInView(UIView *view, NSString *text) {
+    BOOL updated = NO;
     for (UIView *sub in view.subviews) {
         if ([sub isKindOfClass:[UILabel class]]) {
             UILabel *label = (UILabel *)sub;
             label.numberOfLines = 0;
             label.text = text;
+            [label sizeToFit];
+            updated = YES;
         }
-        updateLabelsInView(sub, text);
+        if (updateLabelsInView(sub, text)) {
+            updated = YES;
+        }
     }
+    return updated;
 }
 
 static void displayGeminiResponse(NSString *responseText) {
     if (isAssistantDaemonProcess()) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        SAUIAssistantUtteranceView *siriBubble = gLastAssistantView;
+        gLatestGeminiReply = [responseText copy];
+        UIView *siriBubble = gLastSiriBubbleView;
         if (siriBubble && siriBubble.window) {
-            siriBubble.text = responseText;
-            updateLabelsInView(siriBubble, responseText);
+            if ([siriBubble respondsToSelector:@selector(setText:)]) {
+                [(id)siriBubble setText:responseText];
+            }
+            BOOL updated = updateLabelsInView(siriBubble, responseText);
             [siriBubble setNeedsLayout];
             [siriBubble layoutIfNeeded];
-            return;
+            if (updated) {
+                return;
+            }
         }
 
         UIViewController *rootVC = nil;
@@ -361,6 +376,7 @@ static void dispatchDebouncedQuery(NSString *query) {
     NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) return;
 
+    gLatestGeminiReply = nil;
     gSuppressAppleSiriUntil = [NSDate dateWithTimeIntervalSinceNow:12.0];
 
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -514,9 +530,8 @@ static NSString *extractTextFromSpeechRecognized(id command) {
 %hook SAUIAssistantUtteranceView
 
 - (void)setText:(NSString *)text {
-    gLastAssistantView = self;
     if (gEnabled && gAlwaysUseGemini) {
-        %orig(@"Asking Gemini...");
+        %orig(gLatestGeminiReply ?: @"Asking Gemini...");
         return;
     }
     %orig;
@@ -528,6 +543,26 @@ static NSString *extractTextFromSpeechRecognized(id command) {
         return;
     }
     %orig;
+}
+
+%end
+
+%hook SiriUIAssistantUtteranceView
+
+- (void)didMoveToWindow {
+    %orig;
+    gLastSiriBubbleView = self;
+    if (gEnabled && gAlwaysUseGemini && gLatestGeminiReply.length > 0) {
+        updateLabelsInView(self, gLatestGeminiReply);
+    }
+}
+
+- (void)layoutSubviews {
+    %orig;
+    gLastSiriBubbleView = self;
+    if (gEnabled && gAlwaysUseGemini && gLatestGeminiReply.length > 0) {
+        updateLabelsInView(self, gLatestGeminiReply);
+    }
 }
 
 %end
