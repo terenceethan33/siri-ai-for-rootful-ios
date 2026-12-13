@@ -7,7 +7,7 @@
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
 
 // -----------------------------------------------------------------------------
-// Private Siri / AssistantServices Interfaces (iOS 15.0 - 16.0)
+// Private Siri / AssistantServices Interfaces (iOS 15.0.0 - 16.0.0)
 // -----------------------------------------------------------------------------
 
 @interface AFRequestInfo : NSObject
@@ -44,7 +44,7 @@ static BOOL isModelBlocked(NSString *modelId) {
     NSString *lower = [modelId lowercaseString];
     if ([lower isEqualToString:@"gemini-3.5-flash-lite"]) return NO;
 
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^gemini-([0-9]+)(?:\.([0-9]+))?" options:0 error:nil];
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^gemini-([0-9]+)(?:\\.([0-9]+))?" options:0 error:nil];
     NSTextCheckingResult *match = [regex firstMatchInString:lower options:0 range:NSMakeRange(0, lower.length)];
     if (!match) return YES;
 
