@@ -4,6 +4,7 @@
 #import <notify.h>
 
 #define kPrefsSuite @"com.terenceethan33.siriai"
+#define kPrefsPath @"/var/mobile/Library/Preferences/com.terenceethan33.siriai.plist"
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
 
 // -----------------------------------------------------------------------------
@@ -23,6 +24,16 @@
 @property (nonatomic, copy) NSString *speakableText;
 @end
 
+@interface AFUISiriSession : NSObject
+- (void)assistantConnection:(id)connection receivedCommand:(id)command;
+- (void)cancelSpeechRequest;
+@end
+
+@interface VSSpeechSynthesizer : NSObject
+- (id)startSpeakingRequest:(id)request;
+- (id)startSpeakingString:(id)string;
+@end
+
 // -----------------------------------------------------------------------------
 // Preferences & Model Validation State
 // -----------------------------------------------------------------------------
@@ -37,6 +48,7 @@ static NSString *gSystemPrompt = @"You are SiriAI powered by Gemini. Answer conc
 static AVSpeechSynthesizer *gSynthesizer = nil;
 static NSString *gLastHandledQuery = nil;
 static NSDate *gLastHandledDate = nil;
+static NSDate *gSuppressAppleSiriUntil = nil;
 
 static BOOL isModelBlocked(NSString *modelId) {
     if (!modelId || modelId.length == 0) return YES;
@@ -62,24 +74,25 @@ static BOOL isModelBlocked(NSString *modelId) {
 
 static void loadPreferences(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsSuite);
-    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    NSDictionary *filePrefs = [NSDictionary dictionaryWithContentsOfFile:kPrefsPath];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
 
-    id enabledVal = [prefs objectForKey:@"enabled"];
+    id enabledVal = filePrefs[@"enabled"] ?: [defaults objectForKey:@"enabled"];
     gEnabled = enabledVal ? [enabledVal boolValue] : YES;
 
-    id alwaysVal = [prefs objectForKey:@"alwaysUseGemini"];
+    id alwaysVal = filePrefs[@"alwaysUseGemini"] ?: [defaults objectForKey:@"alwaysUseGemini"];
     gAlwaysUseGemini = alwaysVal ? [alwaysVal boolValue] : YES;
 
-    id speakVal = [prefs objectForKey:@"speakResponse"];
+    id speakVal = filePrefs[@"speakResponse"] ?: [defaults objectForKey:@"speakResponse"];
     gSpeakResponse = speakVal ? [speakVal boolValue] : YES;
 
-    NSString *key = [prefs stringForKey:@"apiKey"];
+    NSString *key = filePrefs[@"apiKey"] ?: [defaults stringForKey:@"apiKey"];
     gAPIKey = key ? [key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
 
-    NSString *model = [prefs stringForKey:@"model"];
+    NSString *model = filePrefs[@"model"] ?: [defaults stringForKey:@"model"];
     gModel = (model && model.length > 0) ? model : @"gemini-3.8-flash";
 
-    NSString *sysPrompt = [prefs stringForKey:@"systemPrompt"];
+    NSString *sysPrompt = filePrefs[@"systemPrompt"] ?: [defaults stringForKey:@"systemPrompt"];
     if (sysPrompt && sysPrompt.length > 0) {
         gSystemPrompt = sysPrompt;
     }
@@ -144,6 +157,8 @@ static void showGeminiResponseBanner(NSString *responseText) {
 }
 
 static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString * _Nullable reply, NSError * _Nullable error)) {
+    loadPreferences();
+
     if (isModelBlocked(gModel)) {
         if (completion) {
             completion([NSString stringWithFormat:@"Blocked model: %@. Please select gemini-3.5-flash-lite or newer in Settings > SiriAI.", gModel], nil);
@@ -233,17 +248,48 @@ static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString 
 }
 
 static BOOL shouldHandleQuery(NSString *query) {
+    loadPreferences();
     if (!gEnabled || !gAlwaysUseGemini) return NO;
     if (!query || query.length == 0) return NO;
 
-    if (gLastHandledQuery && [gLastHandledQuery isEqualToString:query] && gLastHandledDate) {
-        if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 3.0) {
+    NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return NO;
+
+    if (gLastHandledQuery && [gLastHandledQuery isEqualToString:trimmed] && gLastHandledDate) {
+        if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 4.0) {
             return NO;
         }
     }
-    gLastHandledQuery = [query copy];
+    gLastHandledQuery = [trimmed copy];
     gLastHandledDate = [NSDate date];
+    gSuppressAppleSiriUntil = [NSDate dateWithTimeIntervalSinceNow:8.0];
     return YES;
+}
+
+static NSString *extractTextFromSpeechRecognized(id command) {
+    if (!command) return nil;
+    @try {
+        id recognition = [command valueForKey:@"recognition"];
+        NSArray *phrases = [recognition valueForKey:@"phrases"];
+        NSMutableString *sentence = [NSMutableString string];
+        for (id phrase in phrases) {
+            NSArray *interpretations = [phrase valueForKey:@"interpretations"];
+            id firstInterp = [interpretations firstObject];
+            NSArray *tokens = [firstInterp valueForKey:@"tokens"];
+            for (id token in tokens) {
+                NSString *t = [token valueForKey:@"text"];
+                if ([t isKindOfClass:[NSString class]] && t.length > 0) {
+                    if (sentence.length > 0 && ![[token valueForKey:@"removeSpaceBefore"] boolValue]) {
+                        [sentence appendString:@" "];
+                    }
+                    [sentence appendString:t];
+                }
+            }
+        }
+        return [sentence stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    } @catch (NSException *e) {
+        return nil;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -251,6 +297,49 @@ static BOOL shouldHandleQuery(NSString *query) {
 // -----------------------------------------------------------------------------
 
 %group SiriAIHooks
+
+%hook AFUISiriSession
+
+- (void)assistantConnection:(id)connection receivedCommand:(id)command {
+    NSString *className = NSStringFromClass([command class]);
+
+    if ([className isEqualToString:@"SASSpeechRecognized"]) {
+        NSString *recognized = extractTextFromSpeechRecognized(command);
+        if (shouldHandleQuery(recognized)) {
+            queryGeminiWithPrompt(recognized, ^(NSString *reply, NSError *error) {
+                if (reply) {
+                    speakTextIfEnabled(reply);
+                    showGeminiResponseBanner(reply);
+                }
+            });
+        }
+    } else if ([className isEqualToString:@"SAUIAddViews"] && gEnabled && gAlwaysUseGemini) {
+        // Suppress Apple's web search / fallback UI cards when routing to Gemini
+        return;
+    }
+
+    %orig;
+}
+
+%end
+
+%hook VSSpeechSynthesizer
+
+- (id)startSpeakingRequest:(id)request {
+    if (gEnabled && gAlwaysUseGemini && gSuppressAppleSiriUntil && [[NSDate date] compare:gSuppressAppleSiriUntil] == NSOrderedAscending) {
+        return nil;
+    }
+    return %orig;
+}
+
+- (id)startSpeakingString:(id)string {
+    if (gEnabled && gAlwaysUseGemini && gSuppressAppleSiriUntil && [[NSDate date] compare:gSuppressAppleSiriUntil] == NSOrderedAscending) {
+        return nil;
+    }
+    return %orig;
+}
+
+%end
 
 %hook AFRequestInfo
 
