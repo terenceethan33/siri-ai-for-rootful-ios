@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>General</string>
+			<key>footerText</key>
+			<string>Rootful (iphoneos-arm) tweak for iOS 15.0.0 - 16.0.0 (including 15.8.5 - 15.8.8).</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>Enable SiriAI</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>alwaysUseGemini</string>
+			<key>label</key>
+			<string>Always Ask Gemini</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>speakResponse</string>
+			<key>label</key>
+			<string>Speak Gemini Response</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Gemini API &amp; Model Library</string>
+			<key>footerText</key>
+			<string>Models below gemini-3.5-flash-lite are blocked. Models marked (Paid) require a paid Gemini API billing tier.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSecureEditTextCell</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>apiKey</string>
+			<key>label</key>
+			<string>API Key</string>
+			<key>placeholder</key>
+			<string>AIza...</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>gemini-3.8-flash</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>model</string>
+			<key>label</key>
+			<string>Gemini Model Library</string>
+			<key>validTitles</key>
+			<array>
+				<string>Gemini 3.8 Pro (Paid)</string>
+				<string>Gemini 3.8 Flash</string>
+				<string>Gemini 3.5 Pro (Paid)</string>
+				<string>Gemini 3.5 Flash</string>
+				<string>Gemini 3.5 Flash-Lite</string>
+				<string>Gemini 3.0 Pro (Paid, Blocked)</string>
+				<string>Gemini 2.5 Pro (Paid, Blocked)</string>
+				<string>Gemini 2.5 Flash (Blocked)</string>
+				<string>Gemini 2.5 Flash-Lite (Blocked)</string>
+				<string>Gemini 2.0 Flash (Blocked)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>gemini-3.8-pro</string>
+				<string>gemini-3.8-flash</string>
+				<string>gemini-3.5-pro</string>
+				<string>gemini-3.5-flash</string>
+				<string>gemini-3.5-flash-lite</string>
+				<string>gemini-3.0-pro</string>
+				<string>gemini-2.5-pro</string>
+				<string>gemini-2.5-flash</string>
+				<string>gemini-2.5-flash-lite</string>
+				<string>gemini-2.0-flash</string>
+			</array>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>systemPrompt</string>
+			<key>label</key>
+			<string>System Prompt</string>
+			<key>placeholder</key>
+			<string>Answer concisely for voice playback.</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>respring</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Apply &amp; Respring</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>SiriAI</string>
+</dict>
+</plist>
