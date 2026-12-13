@@ -10,7 +10,6 @@ TWEAK_NAME = SiriAI
 $(TWEAK_NAME)_FILES = Tweak.xm
 $(TWEAK_NAME)_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 $(TWEAK_NAME)_FRAMEWORKS = Foundation UIKit AVFoundation
-$(TWEAK_NAME)_PRIVATE_FRAMEWORKS = AssistantServices SiriUI
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
