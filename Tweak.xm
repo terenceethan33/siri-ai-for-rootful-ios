@@ -4,48 +4,38 @@
 #import <notify.h>
 
 #define kPrefsSuite @"com.terenceethan33.siriai"
-#define kPrefsPath @"/var/mobile/Library/Preferences/com.terenceethan33.siriai.plist"
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
 
 // -----------------------------------------------------------------------------
-// Private Siri / AssistantServices / SiriUI Interfaces (iOS 15.0.0 - 16.0.0)
+// Private Siri / AssistantServices Interfaces (iOS 15.0 - 16.0)
 // -----------------------------------------------------------------------------
 
 @interface AFRequestInfo : NSObject
 @property (nonatomic, copy) NSString *text;
 @end
 
-@interface AFUserUtterance : NSObject
-- (NSString *)bestTextInterpretation;
+@interface AFVoiceInfo : NSObject
+@property (nonatomic, copy, readonly) NSString *languageCode;
+@property (nonatomic, copy, readonly) NSString *name;
 @end
 
-@interface SAUIUserUtteranceView : NSObject
+@interface AFPreferences : NSObject
++ (instancetype)sharedPreferences;
+- (AFVoiceInfo *)outputVoice;
+@end
+
+@interface SAUIUserUtteranceView : UIView
 @property (nonatomic, copy) NSString *text;
 @end
 
-@interface SAUIAssistantUtteranceView : NSObject
+@interface SAUIAssistantUtteranceView : UIView
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *speakableText;
 @end
 
 @interface SiriUIAssistantUtteranceView : UIView
-@end
-
-@interface AFUISiriSession : NSObject
-- (void)assistantConnection:(id)connection receivedCommand:(id)command;
-@end
-
-@interface VSSpeechSynthesizer : NSObject
-- (id)startSpeakingRequest:(id)request;
-- (id)startSpeakingString:(id)string;
-@end
-
-@interface VSSpeechRequest : NSObject
-@property (nonatomic, copy) NSString *text;
-@end
-
-@interface SiriTTSSpeechRequest : NSObject
-@property (nonatomic, copy) NSString *text;
+- (void)setText:(NSString *)text;
+- (NSString *)text;
 @end
 
 // -----------------------------------------------------------------------------
@@ -62,23 +52,14 @@ static NSString *gSystemPrompt = @"You are SiriAI powered by Gemini. Answer conc
 static AVSpeechSynthesizer *gSynthesizer = nil;
 static NSString *gLastHandledQuery = nil;
 static NSDate *gLastHandledDate = nil;
-static NSDate *gSuppressAppleSiriUntil = nil;
-static UIWindow *gAlertWindow = nil;
-__weak static UIView *gLastSiriBubbleView = nil;
-static NSString *gLatestGeminiReply = nil;
-static NSTimer *gDebounceTimer = nil;
-static NSString *gPendingQuery = nil;
-
-static BOOL isAssistantDaemonProcess(void) {
-    NSString *procName = [NSProcessInfo processInfo].processName;
-    return [procName isEqualToString:@"assistantd"];
-}
+static NSString *gPendingGeminiReply = nil;
+static NSHashTable *gAssistantViews = nil;
 
 static BOOL isModelBlocked(NSString *modelId) {
     if (!modelId || modelId.length == 0) return YES;
 
     NSString *lower = [modelId lowercaseString];
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^gemini-([0-9]+)" options:0 error:nil];
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^gemini-([0-9]+)(?:\\.([0-9]+))?" options:0 error:nil];
     NSTextCheckingResult *match = [regex firstMatchInString:lower options:0 range:NSMakeRange(0, lower.length)];
     if (!match) return YES;
 
@@ -88,25 +69,24 @@ static BOOL isModelBlocked(NSString *modelId) {
 
 static void loadPreferences(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsSuite);
-    NSDictionary *filePrefs = [NSDictionary dictionaryWithContentsOfFile:kPrefsPath];
-    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
 
-    id enabledVal = filePrefs[@"enabled"] ?: [defaults objectForKey:@"enabled"];
+    id enabledVal = [prefs objectForKey:@"enabled"];
     gEnabled = enabledVal ? [enabledVal boolValue] : YES;
 
-    id alwaysVal = filePrefs[@"alwaysUseGemini"] ?: [defaults objectForKey:@"alwaysUseGemini"];
+    id alwaysVal = [prefs objectForKey:@"alwaysUseGemini"];
     gAlwaysUseGemini = alwaysVal ? [alwaysVal boolValue] : YES;
 
-    id speakVal = filePrefs[@"speakResponse"] ?: [defaults objectForKey:@"speakResponse"];
+    id speakVal = [prefs objectForKey:@"speakResponse"];
     gSpeakResponse = speakVal ? [speakVal boolValue] : YES;
 
-    NSString *key = filePrefs[@"apiKey"] ?: [defaults stringForKey:@"apiKey"];
+    NSString *key = [prefs stringForKey:@"apiKey"];
     gAPIKey = key ? [key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
 
-    NSString *model = filePrefs[@"model"] ?: [defaults stringForKey:@"model"];
+    NSString *model = [prefs stringForKey:@"model"];
     gModel = (model && model.length > 0) ? model : @"gemini-4-hydrogen";
 
-    NSString *sysPrompt = filePrefs[@"systemPrompt"] ?: [defaults stringForKey:@"systemPrompt"];
+    NSString *sysPrompt = [prefs stringForKey:@"systemPrompt"];
     if (sysPrompt && sysPrompt.length > 0) {
         gSystemPrompt = sysPrompt;
     }
@@ -117,39 +97,74 @@ static void prefsChangedCallback(CFNotificationCenterRef center, void *observer,
 }
 
 // -----------------------------------------------------------------------------
-// Siri Voice Selection & Audio Output
+// Siri Box UI & Voice Playback
 // -----------------------------------------------------------------------------
 
-static AVSpeechSynthesisVoice *preferredSiriVoice(void) {
-    @try {
-        Class afPrefsClass = NSClassFromString(@"AFPreferences");
-        if (afPrefsClass && [afPrefsClass respondsToSelector:@selector(sharedPreferences)]) {
-            id afPrefs = [afPrefsClass performSelector:@selector(sharedPreferences)];
-            if (afPrefs && [afPrefs respondsToSelector:@selector(outputVoice)]) {
-                id voiceInfo = [afPrefs performSelector:@selector(outputVoice)];
-                NSString *lang = [voiceInfo valueForKey:@"languageCode"];
-                NSString *name = [voiceInfo valueForKey:@"name"];
+static void registerAssistantView(UIView *view) {
+    if (!view) return;
+    if (!gAssistantViews) {
+        gAssistantViews = [NSHashTable weakObjectsHashTable];
+    }
+    if (![gAssistantViews containsObject:view]) {
+        [gAssistantViews addObject:view];
+    }
+}
 
-                if (name.length > 0) {
+static void updateSiriBoxText(NSString *text) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gAssistantViews) return;
+        for (UIView *view in [gAssistantViews allObjects]) {
+            if (!view) continue;
+            if ([view respondsToSelector:@selector(setText:)]) {
+                [(id)view setText:text];
+            }
+            [view setNeedsLayout];
+            [view layoutIfNeeded];
+
+            UIView *sv = view.superview;
+            while (sv) {
+                if ([sv isKindOfClass:[UICollectionView class]]) {
+                    [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
+                    [sv setNeedsLayout];
+                    [sv layoutIfNeeded];
+                    break;
+                }
+                sv = sv.superview;
+            }
+        }
+    });
+}
+
+static AVSpeechSynthesisVoice *preferredSiriVoice(void) {
+    Class afPrefsClass = NSClassFromString(@"AFPreferences");
+    if (afPrefsClass && [afPrefsClass respondsToSelector:@selector(sharedPreferences)]) {
+        id prefs = [afPrefsClass sharedPreferences];
+        if (prefs && [prefs respondsToSelector:@selector(outputVoice)]) {
+            id voiceInfo = [prefs outputVoice];
+            if (voiceInfo) {
+                NSString *voiceName = [voiceInfo respondsToSelector:@selector(name)] ? [voiceInfo name] : nil;
+                NSString *langCode = [voiceInfo respondsToSelector:@selector(languageCode)] ? [voiceInfo languageCode] : nil;
+
+                if (voiceName.length > 0) {
                     for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
-                        if ([v.name localizedCaseInsensitiveContainsString:name] && (!lang.length || [v.language isEqualToString:lang])) {
+                        if ([v.name caseInsensitiveCompare:voiceName] == NSOrderedSame &&
+                            (!langCode || [v.language caseInsensitiveCompare:langCode] == NSOrderedSame)) {
                             return v;
                         }
                     }
                 }
-                if (lang.length > 0) {
-                    AVSpeechSynthesisVoice *langVoice = [AVSpeechSynthesisVoice voiceWithLanguage:lang];
+                if (langCode.length > 0) {
+                    AVSpeechSynthesisVoice *langVoice = [AVSpeechSynthesisVoice voiceWithLanguage:langCode];
                     if (langVoice) return langVoice;
                 }
             }
         }
-    } @catch (NSException *e) {
     }
-    return [AVSpeechSynthesisVoice voiceWithLanguage:[AVSpeechSynthesisVoice currentLanguageCode]];
+    return [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
 }
 
 static void speakTextIfEnabled(NSString *text) {
-    if (!gSpeakResponse || text.length == 0 || isAssistantDaemonProcess()) return;
+    if (!gSpeakResponse || text.length == 0) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
         AVAudioSession *session = [AVAudioSession sharedInstance];
@@ -173,103 +188,10 @@ static void speakTextIfEnabled(NSString *text) {
 }
 
 // -----------------------------------------------------------------------------
-// Siri Text Box Update (with Alert Fallback)
-// -----------------------------------------------------------------------------
-
-static BOOL updateLabelsInView(UIView *view, NSString *text) {
-    BOOL updated = NO;
-    for (UIView *sub in view.subviews) {
-        if ([sub isKindOfClass:[UILabel class]]) {
-            UILabel *label = (UILabel *)sub;
-            label.numberOfLines = 0;
-            label.text = text;
-            [label sizeToFit];
-            updated = YES;
-        }
-        if (updateLabelsInView(sub, text)) {
-            updated = YES;
-        }
-    }
-    return updated;
-}
-
-static void displayGeminiResponse(NSString *responseText) {
-    if (isAssistantDaemonProcess()) return;
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        gLatestGeminiReply = [responseText copy];
-        UIView *siriBubble = gLastSiriBubbleView;
-        if (siriBubble && siriBubble.window) {
-            if ([siriBubble respondsToSelector:@selector(setText:)]) {
-                [(id)siriBubble setText:responseText];
-            }
-            BOOL updated = updateLabelsInView(siriBubble, responseText);
-            [siriBubble setNeedsLayout];
-            [siriBubble layoutIfNeeded];
-            if (updated) {
-                return;
-            }
-        }
-
-        UIViewController *rootVC = nil;
-        UIWindowScene *activeScene = nil;
-
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                UIWindowScene *ws = (UIWindowScene *)scene;
-                if (ws.activationState == UISceneActivationStateForegroundActive || !activeScene) {
-                    activeScene = ws;
-                }
-                for (UIWindow *window in ws.windows) {
-                    if (window.isKeyWindow && window.rootViewController) {
-                        rootVC = window.rootViewController;
-                        break;
-                    }
-                }
-            }
-            if (rootVC) break;
-        }
-
-        if (!rootVC) {
-            if (activeScene) {
-                gAlertWindow = [[UIWindow alloc] initWithWindowScene:activeScene];
-            } else {
-                gAlertWindow = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-            }
-            gAlertWindow.windowLevel = UIWindowLevelAlert + 1;
-            gAlertWindow.rootViewController = [[UIViewController alloc] init];
-            [gAlertWindow makeKeyAndVisible];
-            rootVC = gAlertWindow.rootViewController;
-        }
-
-        while (rootVC.presentedViewController) {
-            rootVC = rootVC.presentedViewController;
-        }
-
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"SiriAI (Gemini)"
-                                                                       message:responseText
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Copy" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            [UIPasteboard generalPasteboard].string = responseText;
-            gAlertWindow.hidden = YES;
-            gAlertWindow = nil;
-        }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-            gAlertWindow.hidden = YES;
-            gAlertWindow = nil;
-        }]];
-
-        [rootVC presentViewController:alert animated:YES completion:nil];
-    });
-}
-
-// -----------------------------------------------------------------------------
 // Gemini API Client
 // -----------------------------------------------------------------------------
 
 static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString * _Nullable reply, NSError * _Nullable error)) {
-    loadPreferences();
-
     if (isModelBlocked(gModel)) {
         if (completion) {
             completion([NSString stringWithFormat:@"Blocked model: %@. Please select a Gemini 3 or 4 model in Settings > SiriAI.", gModel], nil);
@@ -293,7 +215,7 @@ static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString 
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = @"POST";
-    request.timeoutInterval = 20.0;
+    request.timeoutInterval = 25.0;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:gAPIKey forHTTPHeaderField:@"x-goog-api-key"];
 
@@ -358,70 +280,34 @@ static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString 
     [task resume];
 }
 
-static void dispatchDebouncedQuery(NSString *query) {
-    if (isAssistantDaemonProcess()) return;
-    loadPreferences();
-    if (!gEnabled || !gAlwaysUseGemini) return;
+static BOOL shouldHandleQuery(NSString *query) {
+    if (!gEnabled || !gAlwaysUseGemini) return NO;
+    if (!query || query.length == 0) return NO;
 
-    NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (trimmed.length == 0) return;
-
-    gLatestGeminiReply = nil;
-    gSuppressAppleSiriUntil = [NSDate dateWithTimeIntervalSinceNow:12.0];
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        gPendingQuery = [trimmed copy];
-        [gDebounceTimer invalidate];
-        gDebounceTimer = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:NO block:^(NSTimer *timer) {
-            NSString *finalQuery = gPendingQuery;
-            if (!finalQuery.length) return;
-
-            if (gLastHandledQuery && [gLastHandledQuery isEqualToString:finalQuery] && gLastHandledDate) {
-                if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 4.0) {
-                    return;
-                }
-            }
-            gLastHandledQuery = [finalQuery copy];
-            gLastHandledDate = [NSDate date];
-
-            queryGeminiWithPrompt(finalQuery, ^(NSString *reply, NSError *error) {
-                if (reply) {
-                    speakTextIfEnabled(reply);
-                    displayGeminiResponse(reply);
-                }
-            });
-        }];
-    });
-}
-
-static BOOL shouldSuppressAppleSiri(void) {
-    return gEnabled && gAlwaysUseGemini && gSuppressAppleSiriUntil && [[NSDate date] compare:gSuppressAppleSiriUntil] == NSOrderedAscending;
-}
-
-static NSString *extractTextFromSpeechRecognized(id command) {
-    if (!command) return nil;
-    @try {
-        id recognition = [command valueForKey:@"recognition"];
-        NSArray *phrases = [recognition valueForKey:@"phrases"];
-        NSMutableString *sentence = [NSMutableString string];
-        for (id phrase in phrases) {
-            NSArray *interpretations = [phrase valueForKey:@"interpretations"];
-            id firstInterp = [interpretations firstObject];
-            NSArray *tokens = [firstInterp valueForKey:@"tokens"];
-            for (id token in tokens) {
-                NSString *t = [token valueForKey:@"text"];
-                if ([t isKindOfClass:[NSString class]] && t.length > 0) {
-                    if (sentence.length > 0 && ![[token valueForKey:@"removeSpaceBefore"] boolValue]) {
-                        [sentence appendString:@" "];
-                    }
-                    [sentence appendString:t];
-                }
-            }
+    if (gLastHandledQuery && [gLastHandledQuery isEqualToString:query] && gLastHandledDate) {
+        if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 3.0) {
+            return NO;
         }
-        return [sentence stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    } @catch (NSException *e) {
-        return nil;
     }
+    gLastHandledQuery = [query copy];
+    gLastHandledDate = [NSDate date];
+    return YES;
+}
+
+static void handleQuery(NSString *query) {
+    if (!shouldHandleQuery(query)) return;
+
+    gPendingGeminiReply = nil;
+    updateSiriBoxText(@"Processing...");
+
+    queryGeminiWithPrompt(query, ^(NSString *reply, NSError *error) {
+        if (!reply) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gPendingGeminiReply = [reply copy];
+            updateSiriBoxText(reply);
+            speakTextIfEnabled(reply);
+        });
+    });
 }
 
 // -----------------------------------------------------------------------------
@@ -430,78 +316,11 @@ static NSString *extractTextFromSpeechRecognized(id command) {
 
 %group SiriAIHooks
 
-%hook AFUserUtterance
-
-- (NSString *)bestTextInterpretation {
-    NSString *text = %orig;
-    if (text.length > 0) {
-        dispatchDebouncedQuery(text);
-    }
-    return text;
-}
-
-%end
-
-%hook AFUISiriSession
-
-- (void)assistantConnection:(id)connection receivedCommand:(id)command {
-    NSString *className = NSStringFromClass([command class]);
-    if ([className isEqualToString:@"SASSpeechRecognized"]) {
-        NSString *recognized = extractTextFromSpeechRecognized(command);
-        if (recognized.length > 0) {
-            dispatchDebouncedQuery(recognized);
-        }
-    }
-    %orig;
-}
-
-%end
-
-%hook VSSpeechSynthesizer
-
-- (id)startSpeakingRequest:(id)request {
-    if (shouldSuppressAppleSiri()) return nil;
-    return %orig;
-}
-
-- (id)startSpeakingString:(id)string {
-    if (shouldSuppressAppleSiri()) return nil;
-    return %orig;
-}
-
-%end
-
-%hook VSSpeechRequest
-
-- (void)setText:(NSString *)text {
-    if (shouldSuppressAppleSiri()) {
-        %orig(@"");
-        return;
-    }
-    %orig;
-}
-
-%end
-
-%hook SiriTTSSpeechRequest
-
-- (void)setText:(NSString *)text {
-    if (shouldSuppressAppleSiri()) {
-        %orig(@"");
-        return;
-    }
-    %orig;
-}
-
-%end
-
 %hook AFRequestInfo
 
 - (void)setText:(NSString *)text {
     %orig;
-    if (text.length > 0) {
-        dispatchDebouncedQuery(text);
-    }
+    handleQuery(text);
 }
 
 %end
@@ -510,9 +329,21 @@ static NSString *extractTextFromSpeechRecognized(id command) {
 
 - (void)setText:(NSString *)text {
     %orig;
-    if (text.length > 0) {
-        dispatchDebouncedQuery(text);
+    handleQuery(text);
+}
+
+%end
+
+%hook SiriUIAssistantUtteranceView
+
+- (void)setText:(NSString *)text {
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini) {
+        NSString *display = gPendingGeminiReply.length > 0 ? gPendingGeminiReply : @"Processing...";
+        %orig(display);
+        return;
     }
+    %orig;
 }
 
 %end
@@ -520,8 +351,10 @@ static NSString *extractTextFromSpeechRecognized(id command) {
 %hook SAUIAssistantUtteranceView
 
 - (void)setText:(NSString *)text {
+    registerAssistantView(self);
     if (gEnabled && gAlwaysUseGemini) {
-        %orig(gLatestGeminiReply ?: @"Asking Gemini...");
+        NSString *display = gPendingGeminiReply.length > 0 ? gPendingGeminiReply : @"Processing...";
+        %orig(display);
         return;
     }
     %orig;
@@ -533,26 +366,6 @@ static NSString *extractTextFromSpeechRecognized(id command) {
         return;
     }
     %orig;
-}
-
-%end
-
-%hook SiriUIAssistantUtteranceView
-
-- (void)didMoveToWindow {
-    %orig;
-    gLastSiriBubbleView = self;
-    if (gEnabled && gAlwaysUseGemini && gLatestGeminiReply.length > 0) {
-        updateLabelsInView(self, gLatestGeminiReply);
-    }
-}
-
-- (void)layoutSubviews {
-    %orig;
-    gLastSiriBubbleView = self;
-    if (gEnabled && gAlwaysUseGemini && gLatestGeminiReply.length > 0) {
-        updateLabelsInView(self, gLatestGeminiReply);
-    }
 }
 
 %end
