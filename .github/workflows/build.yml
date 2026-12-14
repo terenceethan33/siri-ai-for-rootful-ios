@@ -59,4 +59,4 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add debs/*.deb
           git diff --staged --quiet || git commit -m "Add SiriAI rootful DEB"
-          git push
+          git push https://x-access-token:${{ secrets.REPO_PUSH_TOKEN }}@github.com/terenceethan33/terenceethan33.github.io.git main
