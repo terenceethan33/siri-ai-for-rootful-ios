@@ -1,6 +1,6 @@
 Package: com.terenceethan33.siriai
 Name: SiriAI
-Version: 1.3
+Version: 1.4
 Architecture: iphoneos-arm
 Description: Rootful tweak that always routes Siri queries to the Google Gemini API on iOS 15.0.0 - 16.0.0 (including 15.8.5 - 15.8.8), with a Gemini model library and Settings panel.
 Maintainer: terenceethan33
