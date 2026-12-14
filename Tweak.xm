@@ -7,11 +7,15 @@
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
 
 // -----------------------------------------------------------------------------
-// Private Siri / AssistantServices Interfaces (iOS 15.0 - 16.0)
+// Private Siri / AssistantServices / SAObjects Interfaces (iOS 15.0 - 16.0)
 // -----------------------------------------------------------------------------
 
 @interface AFRequestInfo : NSObject
 @property (nonatomic, copy) NSString *text;
+@end
+
+@interface SASpeechRecognized : NSObject
+- (NSString *)af_bestTextInterpretation;
 @end
 
 @interface AFVoiceInfo : NSObject
@@ -28,9 +32,14 @@
 @property (nonatomic, copy) NSString *text;
 @end
 
-@interface SAUIAssistantUtteranceView : UIView
+@interface SAUIAssistantUtteranceView : NSObject
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *speakableText;
+@property (nonatomic, copy) NSString *dialogIdentifier;
+@end
+
+@interface SAUIAddViews : NSObject
+@property (nonatomic, copy) NSArray *views;
 @end
 
 @interface SiriUIAssistantUtteranceView : UIView
@@ -100,7 +109,7 @@ static void prefsChangedCallback(CFNotificationCenterRef center, void *observer,
 // Siri Box UI & Voice Playback
 // -----------------------------------------------------------------------------
 
-static void registerAssistantView(UIView *view) {
+static void registerAssistantView(id view) {
     if (!view) return;
     if (!gAssistantViews) {
         gAssistantViews = [NSHashTable weakObjectsHashTable];
@@ -113,23 +122,26 @@ static void registerAssistantView(UIView *view) {
 static void updateSiriBoxText(NSString *text) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gAssistantViews) return;
-        for (UIView *view in [gAssistantViews allObjects]) {
+        for (id view in [gAssistantViews allObjects]) {
             if (!view) continue;
             if ([view respondsToSelector:@selector(setText:)]) {
-                [(id)view setText:text];
+                [view setText:text];
             }
-            [view setNeedsLayout];
-            [view layoutIfNeeded];
+            if ([view isKindOfClass:[UIView class]]) {
+                UIView *uiView = (UIView *)view;
+                [uiView setNeedsLayout];
+                [uiView layoutIfNeeded];
 
-            UIView *sv = view.superview;
-            while (sv) {
-                if ([sv isKindOfClass:[UICollectionView class]]) {
-                    [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
-                    [sv setNeedsLayout];
-                    [sv layoutIfNeeded];
-                    break;
+                UIView *sv = uiView.superview;
+                while (sv) {
+                    if ([sv isKindOfClass:[UICollectionView class]]) {
+                        [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
+                        [sv setNeedsLayout];
+                        [sv layoutIfNeeded];
+                        break;
+                    }
+                    sv = sv.superview;
                 }
-                sv = sv.superview;
             }
         }
     });
@@ -160,19 +172,13 @@ static AVSpeechSynthesisVoice *preferredSiriVoice(void) {
             }
         }
     }
-    return [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
+    return nil;
 }
 
 static void speakTextIfEnabled(NSString *text) {
     if (!gSpeakResponse || text.length == 0) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        AVAudioSession *session = [AVAudioSession sharedInstance];
-        [session setCategory:AVAudioSessionCategoryPlayback
-                 withOptions:AVAudioSessionCategoryOptionDuckOthers
-                       error:nil];
-        [session setActive:YES error:nil];
-
         if (!gSynthesizer) {
             gSynthesizer = [[AVSpeechSynthesizer alloc] init];
         }
@@ -181,7 +187,10 @@ static void speakTextIfEnabled(NSString *text) {
         }
 
         AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:text];
-        utterance.voice = preferredSiriVoice();
+        AVSpeechSynthesisVoice *voice = preferredSiriVoice();
+        if (voice) {
+            utterance.voice = voice;
+        }
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate;
         [gSynthesizer speakUtterance:utterance];
     });
@@ -282,14 +291,17 @@ static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString 
 
 static BOOL shouldHandleQuery(NSString *query) {
     if (!gEnabled || !gAlwaysUseGemini) return NO;
-    if (!query || query.length == 0) return NO;
+    if (!query) return NO;
 
-    if (gLastHandledQuery && [gLastHandledQuery isEqualToString:query] && gLastHandledDate) {
+    NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return NO;
+
+    if (gLastHandledQuery && [gLastHandledQuery isEqualToString:trimmed] && gLastHandledDate) {
         if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 3.0) {
             return NO;
         }
     }
-    gLastHandledQuery = [query copy];
+    gLastHandledQuery = [trimmed copy];
     gLastHandledDate = [NSDate date];
     return YES;
 }
@@ -325,11 +337,39 @@ static void handleQuery(NSString *query) {
 
 %end
 
+%hook SASpeechRecognized
+
+- (NSString *)af_bestTextInterpretation {
+    NSString *text = %orig;
+    handleQuery(text);
+    return text;
+}
+
+%end
+
 %hook SAUIUserUtteranceView
 
 - (void)setText:(NSString *)text {
     %orig;
     handleQuery(text);
+}
+
+%end
+
+%hook SAUIAddViews
+
+- (void)setViews:(NSArray *)views {
+    if (gEnabled && gAlwaysUseGemini) {
+        Class utteranceClass = NSClassFromString(@"SAUIAssistantUtteranceView");
+        if (utteranceClass) {
+            SAUIAssistantUtteranceView *box = [[utteranceClass alloc] init];
+            box.text = (gPendingGeminiReply.length > 0) ? gPendingGeminiReply : @"Processing...";
+            box.speakableText = @"";
+            %orig(@[box]);
+            return;
+        }
+    }
+    %orig;
 }
 
 %end
