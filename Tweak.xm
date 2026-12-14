@@ -5,6 +5,8 @@
 
 #define kPrefsSuite @"com.terenceethan33.siriai"
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
+#define kReplyReadyNotification "com.terenceethan33.siriai/replyReady"
+#define kProcessingNotification "com.terenceethan33.siriai/processing"
 
 // -----------------------------------------------------------------------------
 // Private Siri / AssistantServices / SAObjects Interfaces (iOS 15.0 - 16.0)
@@ -175,13 +177,21 @@ static void updateSiriBoxText(NSString *text) {
             }
         }
 
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        UIApplication *app = [UIApplication sharedApplication];
+        if (!app) return;
+        for (UIScene *scene in app.connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]]) {
                 for (UIWindow *window in ((UIWindowScene *)scene).windows) {
                     replaceProcessingLabelsInView(window, text);
                 }
             }
         }
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        for (UIWindow *window in app.windows) {
+            replaceProcessingLabelsInView(window, text);
+        }
+        #pragma clang diagnostic pop
     });
 }
 
@@ -231,6 +241,24 @@ static void speakTextIfEnabled(NSString *text) {
         }
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate;
         [gSynthesizer speakUtterance:utterance];
+    });
+}
+
+static void processingNotificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    gPendingGeminiReply = nil;
+    updateSiriBoxText(@"Processing...");
+}
+
+static void replyReadyNotificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsSuite);
+    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    NSString *reply = [prefs stringForKey:@"lastGeminiReply"];
+    if (reply.length == 0) return;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gPendingGeminiReply = [reply copy];
+        updateSiriBoxText(reply);
+        speakTextIfEnabled(reply);
     });
 }
 
@@ -348,15 +376,17 @@ static void handleQuery(NSString *query) {
     if (!shouldHandleQuery(query)) return;
 
     gPendingGeminiReply = nil;
-    updateSiriBoxText(@"Processing...");
+    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+    [prefs removeObjectForKey:@"lastGeminiReply"];
+    [prefs synchronize];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(kProcessingNotification), NULL, NULL, YES);
 
     queryGeminiWithPrompt(query, ^(NSString *reply, NSError *error) {
         if (!reply) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            gPendingGeminiReply = [reply copy];
-            updateSiriBoxText(reply);
-            speakTextIfEnabled(reply);
-        });
+        NSUserDefaults *outPrefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
+        [outPrefs setObject:reply forKey:@"lastGeminiReply"];
+        [outPrefs synchronize];
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(kReplyReadyNotification), NULL, NULL, YES);
     });
 }
 
@@ -417,12 +447,23 @@ static void handleQuery(NSString *query) {
 
 - (void)setViews:(NSArray *)views {
     if (gEnabled && gAlwaysUseGemini) {
+        NSMutableArray *keptViews = [NSMutableArray array];
+        Class userUtteranceClass = NSClassFromString(@"SAUIUserUtteranceView");
+        for (id v in views) {
+            if (userUtteranceClass && [v isKindOfClass:userUtteranceClass]) {
+                if ([v respondsToSelector:@selector(text)]) {
+                    handleQuery([v text]);
+                }
+                [keptViews addObject:v];
+            }
+        }
         Class utteranceClass = NSClassFromString(@"SAUIAssistantUtteranceView");
         if (utteranceClass) {
             SAUIAssistantUtteranceView *box = [[utteranceClass alloc] init];
             box.text = (gPendingGeminiReply.length > 0) ? gPendingGeminiReply : @"Processing...";
             box.speakableText = @"";
-            %orig(@[box]);
+            [keptViews addObject:box];
+            %orig(keptViews);
             return;
         }
     }
@@ -479,13 +520,9 @@ static void handleQuery(NSString *query) {
 
 %ctor {
     loadPreferences();
-    CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(),
-        NULL,
-        prefsChangedCallback,
-        CFSTR(kPrefsChangedNotification),
-        NULL,
-        CFNotificationSuspensionBehaviorDeliverImmediately
-    );
+    CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
+    CFNotificationCenterAddObserver(center, NULL, prefsChangedCallback, CFSTR(kPrefsChangedNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(center, NULL, processingNotificationCallback, CFSTR(kProcessingNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    CFNotificationCenterAddObserver(center, NULL, replyReadyNotificationCallback, CFSTR(kReplyReadyNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
     %init(SiriAIHooks);
 }
