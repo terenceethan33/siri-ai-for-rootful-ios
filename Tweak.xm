@@ -14,14 +14,6 @@
 @property (nonatomic, copy) NSString *text;
 @end
 
-@interface SASpeechRecognized : NSObject
-- (NSString *)af_bestTextInterpretation;
-@end
-
-@interface AFSpeechPhrase : NSObject
-- (NSString *)bestTextInterpretation;
-@end
-
 @interface AFVoiceInfo : NSObject
 @property (nonatomic, copy, readonly) NSString *languageCode;
 @property (nonatomic, copy, readonly) NSString *name;
@@ -33,7 +25,7 @@
 @end
 
 @interface SAUIUserUtteranceView : NSObject
-@property (nonatomic, copy) NSString *text;
+- (NSString *)text;
 @end
 
 @interface SiriUIUserUtteranceView : UIView
@@ -115,6 +107,18 @@ static void prefsChangedCallback(CFNotificationCenterRef center, void *observer,
 // -----------------------------------------------------------------------------
 // Siri Box UI & Voice Playback
 // -----------------------------------------------------------------------------
+
+static NSString *firstLabelTextInView(UIView *view) {
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)view).text;
+        if (t.length > 0) return t;
+    }
+    for (UIView *sub in view.subviews) {
+        NSString *t = firstLabelTextInView(sub);
+        if (t.length > 0) return t;
+    }
+    return nil;
+}
 
 static void registerAssistantView(id view) {
     if (!view) return;
@@ -345,27 +349,13 @@ static void handleQuery(NSString *query) {
 
 %end
 
-%hook SASpeechRecognized
-
-- (NSString *)af_bestTextInterpretation {
-    NSString *text = %orig;
-    handleQuery(text);
-    return text;
-}
-
-%end
-
-%hook AFSpeechPhrase
-
-- (NSString *)bestTextInterpretation {
-    NSString *text = %orig;
-    handleQuery(text);
-    return text;
-}
-
-%end
-
 %hook SAUIUserUtteranceView
+
+- (NSString *)text {
+    NSString *t = %orig;
+    if (t.length > 0) handleQuery(t);
+    return t;
+}
 
 - (void)setText:(NSString *)text {
     %orig;
@@ -379,6 +369,18 @@ static void handleQuery(NSString *query) {
 - (void)setText:(NSString *)text {
     %orig;
     handleQuery(text);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
 }
 
 %end
