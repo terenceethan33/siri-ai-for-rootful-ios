@@ -10,6 +10,10 @@
 			<string>com.apple.Siri</string>
 			<string>com.apple.siri</string>
 		</array>
+		<key>Executables</key>
+		<array>
+			<string>assistantd</string>
+		</array>
 	</dict>
 </dict>
 </plist>
