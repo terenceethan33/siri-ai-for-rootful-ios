@@ -7,3 +7,4 @@ Maintainer: terenceethan33
 Author: terenceethan33
 Section: Tweaks
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<= 16.0)
+Icon: https://terenceethan33.github.io/siriai-icon.png
