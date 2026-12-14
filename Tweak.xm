@@ -51,6 +51,10 @@
 - (NSString *)text;
 @end
 
+@interface SiriUIAceObjectViewController : UIViewController
+@property (nonatomic, strong) id aceObject;
+@end
+
 // -----------------------------------------------------------------------------
 // Preferences & State
 // -----------------------------------------------------------------------------
@@ -62,6 +66,7 @@ static NSString *gAPIKey = @"";
 static NSString *gModel = @"gemini-4-hydrogen";
 static NSString *gSystemPrompt = @"You are SiriAI powered by Gemini. Answer concisely in 1 to 3 clear sentences suitable for voice playback.";
 
+static BOOL gIsAssistantDaemon = NO;
 static AVSpeechSynthesizer *gSynthesizer = nil;
 static NSString *gLastHandledQuery = nil;
 static NSDate *gLastHandledDate = nil;
@@ -110,11 +115,11 @@ static void prefsChangedCallback(CFNotificationCenterRef center, void *observer,
 }
 
 // -----------------------------------------------------------------------------
-// Siri Box UI & Voice Playback
+// Siri Box UI & Voice Playback (UI processes only)
 // -----------------------------------------------------------------------------
 
 static void registerAssistantView(id view) {
-    if (!view) return;
+    if (gIsAssistantDaemon || !view) return;
     if (!gAssistantViews) {
         gAssistantViews = [NSHashTable weakObjectsHashTable];
     }
@@ -137,6 +142,7 @@ static void relayoutParentCollectionView(UIView *view) {
 }
 
 static void updateSiriBoxText(NSString *text) {
+    if (gIsAssistantDaemon) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gAssistantViews) return;
         for (id view in [gAssistantViews allObjects]) {
@@ -183,7 +189,7 @@ static AVSpeechSynthesisVoice *preferredSiriVoice(void) {
 }
 
 static void speakTextIfEnabled(NSString *text) {
-    if (!gSpeakResponse || text.length == 0) return;
+    if (gIsAssistantDaemon || !gSpeakResponse || text.length == 0) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gSynthesizer) {
@@ -204,6 +210,7 @@ static void speakTextIfEnabled(NSString *text) {
 }
 
 static void replyReadyNotificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    if (gIsAssistantDaemon) return;
     CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsSuite);
     NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
     NSString *reply = [prefs stringForKey:@"lastGeminiReply"];
@@ -396,6 +403,20 @@ static void handleQuery(NSString *query) {
 
 %end
 
+%hook SiriUIAceObjectViewController
+
+- (void)setAceObject:(id)aceObject {
+    %orig;
+    if (!gEnabled || !gAlwaysUseGemini || !aceObject) return;
+
+    Class userClass = NSClassFromString(@"SAUIUserUtteranceView");
+    if (userClass && [aceObject isKindOfClass:userClass] && [aceObject respondsToSelector:@selector(text)]) {
+        handleQuery([aceObject text]);
+    }
+}
+
+%end
+
 %hook SiriUIAssistantUtteranceView
 
 - (void)setText:(NSString *)text {
@@ -441,9 +462,12 @@ static void handleQuery(NSString *query) {
 %end
 
 %ctor {
+    gIsAssistantDaemon = [[[NSProcessInfo processInfo] processName] isEqualToString:@"assistantd"];
     loadPreferences();
     CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
     CFNotificationCenterAddObserver(center, NULL, prefsChangedCallback, CFSTR(kPrefsChangedNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    CFNotificationCenterAddObserver(center, NULL, replyReadyNotificationCallback, CFSTR(kReplyReadyNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    if (!gIsAssistantDaemon) {
+        CFNotificationCenterAddObserver(center, NULL, replyReadyNotificationCallback, CFSTR(kReplyReadyNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
     %init(SiriAIHooks);
 }
