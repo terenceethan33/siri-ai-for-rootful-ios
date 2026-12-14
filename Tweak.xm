@@ -18,6 +18,10 @@
 - (NSString *)af_bestTextInterpretation;
 @end
 
+@interface AFSpeechPhrase : NSObject
+- (NSString *)bestTextInterpretation;
+@end
+
 @interface AFVoiceInfo : NSObject
 @property (nonatomic, copy, readonly) NSString *languageCode;
 @property (nonatomic, copy, readonly) NSString *name;
@@ -28,14 +32,17 @@
 - (AFVoiceInfo *)outputVoice;
 @end
 
-@interface SAUIUserUtteranceView : UIView
+@interface SAUIUserUtteranceView : NSObject
 @property (nonatomic, copy) NSString *text;
+@end
+
+@interface SiriUIUserUtteranceView : UIView
+- (void)setText:(NSString *)text;
 @end
 
 @interface SAUIAssistantUtteranceView : NSObject
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *speakableText;
-@property (nonatomic, copy) NSString *dialogIdentifier;
 @end
 
 @interface SAUIAddViews : NSObject
@@ -119,28 +126,59 @@ static void registerAssistantView(id view) {
     }
 }
 
+static void relayoutParentCollectionView(UIView *view) {
+    UIView *sv = view.superview;
+    while (sv) {
+        if ([sv isKindOfClass:[UICollectionView class]]) {
+            [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
+            [sv setNeedsLayout];
+            [sv layoutIfNeeded];
+            break;
+        }
+        sv = sv.superview;
+    }
+}
+
+static void replaceProcessingLabelsInView(UIView *root, NSString *newText) {
+    if (!root) return;
+    if ([root isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)root;
+        if ([label.text isEqualToString:@"Processing..."] || [label.text isEqualToString:@"Asking Gemini..."]) {
+            label.numberOfLines = 0;
+            label.text = newText;
+            [label sizeToFit];
+            [label setNeedsLayout];
+            [label layoutIfNeeded];
+            relayoutParentCollectionView(label);
+        }
+    }
+    for (UIView *sub in root.subviews) {
+        replaceProcessingLabelsInView(sub, newText);
+    }
+}
+
 static void updateSiriBoxText(NSString *text) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gAssistantViews) return;
-        for (id view in [gAssistantViews allObjects]) {
-            if (!view) continue;
-            if ([view respondsToSelector:@selector(setText:)]) {
-                [view setText:text];
+        if (gAssistantViews) {
+            for (id view in [gAssistantViews allObjects]) {
+                if (!view) continue;
+                if ([view respondsToSelector:@selector(setText:)]) {
+                    [view setText:text];
+                }
+                if ([view isKindOfClass:[UIView class]]) {
+                    UIView *uiView = (UIView *)view;
+                    replaceProcessingLabelsInView(uiView, text);
+                    [uiView setNeedsLayout];
+                    [uiView layoutIfNeeded];
+                    relayoutParentCollectionView(uiView);
+                }
             }
-            if ([view isKindOfClass:[UIView class]]) {
-                UIView *uiView = (UIView *)view;
-                [uiView setNeedsLayout];
-                [uiView layoutIfNeeded];
+        }
 
-                UIView *sv = uiView.superview;
-                while (sv) {
-                    if ([sv isKindOfClass:[UICollectionView class]]) {
-                        [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
-                        [sv setNeedsLayout];
-                        [sv layoutIfNeeded];
-                        break;
-                    }
-                    sv = sv.superview;
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                    replaceProcessingLabelsInView(window, text);
                 }
             }
         }
@@ -347,7 +385,26 @@ static void handleQuery(NSString *query) {
 
 %end
 
+%hook AFSpeechPhrase
+
+- (NSString *)bestTextInterpretation {
+    NSString *text = %orig;
+    handleQuery(text);
+    return text;
+}
+
+%end
+
 %hook SAUIUserUtteranceView
+
+- (void)setText:(NSString *)text {
+    %orig;
+    handleQuery(text);
+}
+
+%end
+
+%hook SiriUIUserUtteranceView
 
 - (void)setText:(NSString *)text {
     %orig;
@@ -384,6 +441,14 @@ static void handleQuery(NSString *query) {
         return;
     }
     %orig;
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        updateSiriBoxText(gPendingGeminiReply);
+    }
 }
 
 %end
