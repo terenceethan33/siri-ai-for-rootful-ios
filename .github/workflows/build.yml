@@ -1,12 +1,9 @@
-name: Build Rootful DEB & APT Repo
+name: Build Rootful DEB & Publish
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build:
@@ -40,47 +37,26 @@ jobs:
           name: com.terenceethan33.siriai-rootful-deb
           path: packages/*.deb
 
-  apt-repo:
+  publish-to-apt:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Prepare APT directory
-        run: mkdir -p apt/debs
+      - name: Checkout Ethan's Repo
+        uses: actions/checkout@v4
+        with:
+          repository: terenceethan33/terenceethan33.github.io
+          token: ${{ secrets.REPO_PUSH_TOKEN }}
 
       - name: Download DEB Artifact
         uses: actions/download-artifact@v4
         with:
           name: com.terenceethan33.siriai-rootful-deb
-          path: apt/debs
+          path: debs
 
-      - name: Generate APT Metadata
-        working-directory: apt
+      - name: Commit and Push DEB
         run: |
-          dpkg-scanpackages -m ./debs /dev/null > Packages
-          gzip -c9 Packages > Packages.gz
-          bzip2 -c9 Packages > Packages.bz2
-          cat << 'EOF' > Release
-          Origin: Ethan's Repo
-          Label: Ethan's Repo
-          Suite: stable
-          Version: 1.0
-          Codename: ios
-          Architectures: iphoneos-arm
-          Components: main
-          Description: Rootful tweaks by terenceethan33
-          EOF
-          cat << 'EOF' > index.html
-          <!DOCTYPE html>
-          <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ethan's Repo</title></head>
-          <body style="font-family:-apple-system,sans-serif;text-align:center;padding:48px 16px;">
-          <h1>Ethan's Repo</h1>
-          <p>Rootful (iphoneos-arm) repository for iOS 15.0 - 16.0</p>
-          <p><a href="sileo://source/https://terenceethan33.github.io/siri-ai-for-rootful-ios">Add to Sileo</a></p>
-          </body></html>
-          EOF
-
-      - name: Deploy to gh-pages
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./apt
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add debs/*.deb
+          git diff --staged --quiet || git commit -m "Add SiriAI rootful DEB"
+          git push
