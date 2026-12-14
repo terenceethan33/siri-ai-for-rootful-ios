@@ -5,7 +5,6 @@
 
 #define kPrefsSuite @"com.terenceethan33.siriai"
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
-#define kReplyReadyNotification "com.terenceethan33.siriai/replyReady"
 
 // -----------------------------------------------------------------------------
 // Private Siri / AssistantServices / SAObjects Interfaces (iOS 15.0 - 16.0)
@@ -66,7 +65,6 @@ static NSString *gAPIKey = @"";
 static NSString *gModel = @"gemini-4-hydrogen";
 static NSString *gSystemPrompt = @"You are SiriAI powered by Gemini. Answer concisely in 1 to 3 clear sentences suitable for voice playback.";
 
-static BOOL gIsAssistantDaemon = NO;
 static AVSpeechSynthesizer *gSynthesizer = nil;
 static NSString *gLastHandledQuery = nil;
 static NSDate *gLastHandledDate = nil;
@@ -115,11 +113,11 @@ static void prefsChangedCallback(CFNotificationCenterRef center, void *observer,
 }
 
 // -----------------------------------------------------------------------------
-// Siri Box UI & Voice Playback (UI processes only)
+// Siri Box UI & Voice Playback
 // -----------------------------------------------------------------------------
 
 static void registerAssistantView(id view) {
-    if (gIsAssistantDaemon || !view) return;
+    if (!view) return;
     if (!gAssistantViews) {
         gAssistantViews = [NSHashTable weakObjectsHashTable];
     }
@@ -142,7 +140,6 @@ static void relayoutParentCollectionView(UIView *view) {
 }
 
 static void updateSiriBoxText(NSString *text) {
-    if (gIsAssistantDaemon) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gAssistantViews) return;
         for (id view in [gAssistantViews allObjects]) {
@@ -189,7 +186,7 @@ static AVSpeechSynthesisVoice *preferredSiriVoice(void) {
 }
 
 static void speakTextIfEnabled(NSString *text) {
-    if (gIsAssistantDaemon || !gSpeakResponse || text.length == 0) return;
+    if (!gSpeakResponse || text.length == 0) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gSynthesizer) {
@@ -206,20 +203,6 @@ static void speakTextIfEnabled(NSString *text) {
         }
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate;
         [gSynthesizer speakUtterance:utterance];
-    });
-}
-
-static void replyReadyNotificationCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
-    if (gIsAssistantDaemon) return;
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsSuite);
-    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
-    NSString *reply = [prefs stringForKey:@"lastGeminiReply"];
-    if (reply.length == 0) return;
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        gPendingGeminiReply = [reply copy];
-        updateSiriBoxText(reply);
-        speakTextIfEnabled(reply);
     });
 }
 
@@ -337,16 +320,13 @@ static void handleQuery(NSString *query) {
     if (!shouldHandleQuery(query)) return;
 
     gPendingGeminiReply = nil;
-    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
-    [prefs removeObjectForKey:@"lastGeminiReply"];
-    [prefs synchronize];
-
     queryGeminiWithPrompt(query, ^(NSString *reply, NSError *error) {
         if (!reply) return;
-        NSUserDefaults *outPrefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
-        [outPrefs setObject:reply forKey:@"lastGeminiReply"];
-        [outPrefs synchronize];
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR(kReplyReadyNotification), NULL, NULL, YES);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gPendingGeminiReply = [reply copy];
+            updateSiriBoxText(reply);
+            speakTextIfEnabled(reply);
+        });
     });
 }
 
@@ -462,12 +442,14 @@ static void handleQuery(NSString *query) {
 %end
 
 %ctor {
-    gIsAssistantDaemon = [[[NSProcessInfo processInfo] processName] isEqualToString:@"assistantd"];
     loadPreferences();
-    CFNotificationCenterRef center = CFNotificationCenterGetDarwinNotifyCenter();
-    CFNotificationCenterAddObserver(center, NULL, prefsChangedCallback, CFSTR(kPrefsChangedNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    if (!gIsAssistantDaemon) {
-        CFNotificationCenterAddObserver(center, NULL, replyReadyNotificationCallback, CFSTR(kReplyReadyNotification), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-    }
+    CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        NULL,
+        prefsChangedCallback,
+        CFSTR(kPrefsChangedNotification),
+        NULL,
+        CFNotificationSuspensionBehaviorDeliverImmediately
+    );
     %init(SiriAIHooks);
 }
