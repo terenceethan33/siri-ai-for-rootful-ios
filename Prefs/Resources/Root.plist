@@ -60,7 +60,7 @@
 			<key>label</key>
 			<string>Gemini API &amp; Model Library</string>
 			<key>footerText</key>
-			<string>Models below gemini-3.5-flash-lite are removed and blocked. Models marked (Paid) require a paid Gemini API billing tier.</string>
+			<string>Gemini 2.x and lower are removed and blocked. Models marked (Paid) require a paid Gemini API billing tier.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -94,22 +94,26 @@
 				<string>Gemini 4 Carbon (Paid)</string>
 				<string>Gemini 4 Neon (Paid)</string>
 				<string>Gemini 4 Hydrogen</string>
-				<string>Gemini 3.8 Pro (Paid)</string>
 				<string>Gemini 3.8 Flash</string>
-				<string>Gemini 3.5 Pro (Paid)</string>
+				<string>Gemini 3.7 Flash</string>
+				<string>Gemini 3.6 Flash</string>
 				<string>Gemini 3.5 Flash</string>
 				<string>Gemini 3.5 Flash-Lite</string>
+				<string>Gemini 3.1 Pro (Paid)</string>
+				<string>Gemini 3.1 Flash-Lite</string>
 			</array>
 			<key>validValues</key>
 			<array>
 				<string>gemini-4-carbon</string>
 				<string>gemini-4-neon</string>
 				<string>gemini-4-hydrogen</string>
-				<string>gemini-3.8-pro</string>
 				<string>gemini-3.8-flash</string>
-				<string>gemini-3.5-pro</string>
+				<string>gemini-3.7-flash</string>
+				<string>gemini-3.6-flash</string>
 				<string>gemini-3.5-flash</string>
 				<string>gemini-3.5-flash-lite</string>
+				<string>gemini-3.1-pro-preview</string>
+				<string>gemini-3.1-flash-lite</string>
 			</array>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
