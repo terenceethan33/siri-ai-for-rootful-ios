@@ -14,6 +14,10 @@
 @property (nonatomic, copy) NSString *text;
 @end
 
+@interface AFSpeechPhrase : NSObject
+- (NSString *)bestTextInterpretation;
+@end
+
 @interface AFVoiceInfo : NSObject
 @property (nonatomic, copy, readonly) NSString *languageCode;
 @property (nonatomic, copy, readonly) NSString *name;
@@ -57,6 +61,9 @@
 
 @interface SiriUIAceObjectViewController : UIViewController
 @property (nonatomic, strong) id aceObject;
+@end
+
+@interface AFUISiriViewController : UIViewController
 @end
 
 // -----------------------------------------------------------------------------
@@ -125,6 +132,9 @@ static NSString *firstLabelTextInView(UIView *view) {
     if ([view isKindOfClass:[UILabel class]]) {
         NSString *t = ((UILabel *)view).text;
         if (t.length > 0) return t;
+    } else if ([view isKindOfClass:[UITextView class]]) {
+        NSString *t = ((UITextView *)view).text;
+        if (t.length > 0) return t;
     }
     for (UIView *sub in view.subviews) {
         NSString *t = firstLabelTextInView(sub);
@@ -181,6 +191,15 @@ static void replaceThinkingLabelsInView(UIView *root, NSString *newText) {
             [label setNeedsLayout];
             [label layoutIfNeeded];
             relayoutParentCollectionView(label);
+        }
+    } else if ([root isKindOfClass:[UITextView class]]) {
+        UITextView *tv = (UITextView *)root;
+        if ([tv.text isEqualToString:@"Thinking..."] || [tv.text isEqualToString:@"Processing..."] || [tv.text isEqualToString:@"Asking Gemini..."]) {
+            tv.text = newText;
+            [tv sizeToFit];
+            [tv setNeedsLayout];
+            [tv layoutIfNeeded];
+            relayoutParentCollectionView(tv);
         }
     }
     for (UIView *sub in root.subviews) {
@@ -411,6 +430,29 @@ static void tryCaptureUserUtteranceFromWindow(UIView *anyView) {
 // -----------------------------------------------------------------------------
 
 %group SiriAIHooks
+
+%hook AFUISiriViewController
+
+- (void)siriSession:(id)session didRecognizeSpeechPhrases:(NSArray *)phrases correctionIdentifier:(id)cid {
+    %orig;
+    if (!gEnabled || !gAlwaysUseGemini || phrases.count == 0) return;
+
+    NSMutableString *full = [NSMutableString string];
+    for (id phrase in phrases) {
+        if ([phrase respondsToSelector:@selector(bestTextInterpretation)]) {
+            NSString *part = [phrase bestTextInterpretation];
+            if (part.length > 0) {
+                if (full.length > 0) [full appendString:@" "];
+                [full appendString:part];
+            }
+        }
+    }
+    if (full.length > 0) {
+        handleQuery(full);
+    }
+}
+
+%end
 
 %hook AFRequestInfo
 
