@@ -7,7 +7,7 @@
 #define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
 
 // -----------------------------------------------------------------------------
-// Private Siri / AssistantServices / SAObjects Interfaces (iOS 15.0 - 16.0)
+// Private Siri / AssistantServices / SAObjects / SiriSharedUI Interfaces
 // -----------------------------------------------------------------------------
 
 @interface AFRequestInfo : NSObject
@@ -32,6 +32,10 @@
 - (void)setText:(NSString *)text;
 @end
 
+@interface SiriSharedUIUserUtteranceView : UIView
+- (void)setText:(NSString *)text;
+@end
+
 @interface SAUIAssistantUtteranceView : NSObject
 @property (nonatomic, copy) NSString *text;
 @property (nonatomic, copy) NSString *speakableText;
@@ -42,6 +46,11 @@
 @end
 
 @interface SiriUIAssistantUtteranceView : UIView
+- (void)setText:(NSString *)text;
+- (NSString *)text;
+@end
+
+@interface SiriSharedUIAssistantUtteranceView : UIView
 - (void)setText:(NSString *)text;
 - (NSString *)text;
 @end
@@ -119,6 +128,20 @@ static NSString *firstLabelTextInView(UIView *view) {
     }
     for (UIView *sub in view.subviews) {
         NSString *t = firstLabelTextInView(sub);
+        if (t.length > 0) return t;
+    }
+    return nil;
+}
+
+static NSString *findUserUtteranceTextInView(UIView *root) {
+    if (!root) return nil;
+    NSString *clsName = NSStringFromClass([root class]);
+    if ([clsName rangeOfString:@"UserUtterance" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        NSString *t = firstLabelTextInView(root);
+        if (t.length > 0) return t;
+    }
+    for (UIView *sub in root.subviews) {
+        NSString *t = findUserUtteranceTextInView(sub);
         if (t.length > 0) return t;
     }
     return nil;
@@ -375,6 +398,14 @@ static void handleQuery(NSString *query) {
     });
 }
 
+static void tryCaptureUserUtteranceFromWindow(UIView *anyView) {
+    if (!anyView.window) return;
+    NSString *found = findUserUtteranceTextInView(anyView.window);
+    if (found.length > 0) {
+        handleQuery(found);
+    }
+}
+
 // -----------------------------------------------------------------------------
 // Siri Hooks (iOS 15.0.0 - 16.0.0, including 15.8.5 - 15.8.8)
 // -----------------------------------------------------------------------------
@@ -406,6 +437,27 @@ static void handleQuery(NSString *query) {
 %end
 
 %hook SiriUIUserUtteranceView
+
+- (void)setText:(NSString *)text {
+    %orig;
+    handleQuery(text);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+%end
+
+%hook SiriSharedUIUserUtteranceView
 
 - (void)setText:(NSString *)text {
     %orig;
@@ -484,8 +536,36 @@ static void handleQuery(NSString *query) {
 - (void)didMoveToWindow {
     %orig;
     registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        updateSiriBoxText(gPendingGeminiReply);
+    if (gEnabled && gAlwaysUseGemini) {
+        tryCaptureUserUtteranceFromWindow(self);
+        if (gPendingGeminiReply.length > 0) {
+            updateSiriBoxText(gPendingGeminiReply);
+        }
+    }
+}
+
+%end
+
+%hook SiriSharedUIAssistantUtteranceView
+
+- (void)setText:(NSString *)text {
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini) {
+        NSString *display = gPendingGeminiReply.length > 0 ? gPendingGeminiReply : @"Thinking...";
+        %orig(display);
+        return;
+    }
+    %orig;
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini) {
+        tryCaptureUserUtteranceFromWindow(self);
+        if (gPendingGeminiReply.length > 0) {
+            updateSiriBoxText(gPendingGeminiReply);
+        }
     }
 }
 
