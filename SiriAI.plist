@@ -4,14 +4,20 @@
 <dict>
 	<key>Filter</key>
 	<dict>
+		<key>Mode</key>
+		<string>Any</string>
 		<key>Bundles</key>
 		<array>
 			<string>com.apple.springboard</string>
 			<string>com.apple.Siri</string>
 			<string>com.apple.siri</string>
+			<string>com.apple.siri.SiriUI</string>
+			<string>com.apple.assistant.AssistantServices</string>
 		</array>
 		<key>Executables</key>
 		<array>
+			<string>SpringBoard</string>
+			<string>Siri</string>
 			<string>assistantd</string>
 		</array>
 	</dict>
