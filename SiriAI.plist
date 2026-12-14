@@ -7,10 +7,8 @@
 		<key>Bundles</key>
 		<array>
 			<string>com.apple.springboard</string>
+			<string>com.apple.Siri</string>
 			<string>com.apple.siri</string>
-			<string>com.apple.SiriViewService</string>
-			<string>com.apple.assistantd</string>
-			<string>com.apple.assistant.service</string>
 		</array>
 	</dict>
 </dict>
