@@ -157,6 +157,21 @@ static NSString *findUserUtteranceTextInView(UIView *root) {
     return nil;
 }
 
+static void collectDebugInfo(UIView *view, NSMutableArray *out, int depth) {
+    if (!view || depth > 14 || out.count >= 8) return;
+    if ([view isKindOfClass:[UILabel class]] || [view isKindOfClass:[UITextView class]]) {
+        NSString *t = [view respondsToSelector:@selector(text)] ? [(id)view text] : nil;
+        if (t.length > 0 && ![t isEqualToString:@"Thinking..."]) {
+            NSString *p1 = view.superview ? NSStringFromClass([view.superview class]) : @"nil";
+            NSString *p2 = view.superview.superview ? NSStringFromClass([view.superview.superview class]) : @"nil";
+            [out addObject:[NSString stringWithFormat:@"[%@>%@: %@]", p2, p1, t]];
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        collectDebugInfo(sub, out, depth + 1);
+    }
+}
+
 static void registerAssistantView(id view) {
     if (!view) return;
     if (!gAssistantViews) {
@@ -417,6 +432,20 @@ static void handleQuery(NSString *query) {
     });
 }
 
+static void scheduleDebugDumpIfStuck(UIView *view) {
+    __weak UIView *weakView = view;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gPendingGeminiReply.length > 0) return;
+        UIView *strongView = weakView;
+        NSMutableArray *items = [NSMutableArray array];
+        if (strongView.window) {
+            collectDebugInfo(strongView.window, items, 0);
+        }
+        NSString *dbg = [NSString stringWithFormat:@"DEBUG Q=%@ | %@", gLastHandledQuery ?: @"NONE", items.count ? [items componentsJoinedByString:@" "] : @"NO_LABELS"];
+        updateSiriBoxText(dbg);
+    });
+}
+
 static void tryCaptureUserUtteranceFromWindow(UIView *anyView) {
     if (!anyView.window) return;
     NSString *found = findUserUtteranceTextInView(anyView.window);
@@ -582,6 +611,8 @@ static void tryCaptureUserUtteranceFromWindow(UIView *anyView) {
         tryCaptureUserUtteranceFromWindow(self);
         if (gPendingGeminiReply.length > 0) {
             updateSiriBoxText(gPendingGeminiReply);
+        } else {
+            scheduleDebugDumpIfStuck(self);
         }
     }
 }
@@ -607,6 +638,8 @@ static void tryCaptureUserUtteranceFromWindow(UIView *anyView) {
         tryCaptureUserUtteranceFromWindow(self);
         if (gPendingGeminiReply.length > 0) {
             updateSiriBoxText(gPendingGeminiReply);
+        } else {
+            scheduleDebugDumpIfStuck(self);
         }
     }
 }
