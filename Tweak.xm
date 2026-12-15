@@ -24,6 +24,21 @@
 @property (nonatomic, copy) NSArray *views;
 @end
 
+@interface AFUISiriCompactViewController : UIViewController
+@end
+
+@interface AFUISiriViewController : UIViewController
+@end
+
+@interface SiriSharedUICompactConversationView : UIView
+@end
+
+@interface SiriSharedUICompactAdditionalContentView : UIView
+@end
+
+@interface SiriUIContentPlatterView : UIView
+@end
+
 // -----------------------------------------------------------------------------
 // State & Preferences
 // -----------------------------------------------------------------------------
