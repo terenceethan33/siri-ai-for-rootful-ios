@@ -46,6 +46,10 @@
 @property (nonatomic, copy) NSString *speakableText;
 @end
 
+@interface SAUIAddViews : NSObject
+@property (nonatomic, copy) NSArray *views;
+@end
+
 @interface SiriUIAssistantUtteranceView : UIView
 - (void)setText:(NSString *)text;
 - (NSString *)text;
@@ -56,11 +60,17 @@
 - (NSString *)text;
 @end
 
+@interface SiriSharedUICompactConversationView : UIView
+@end
+
 @interface SiriUIAceObjectViewController : UIViewController
 @property (nonatomic, strong) id aceObject;
 @end
 
 @interface AFUISiriViewController : UIViewController
+@end
+
+@interface AFUISiriCompactViewController : UIViewController
 @end
 
 // -----------------------------------------------------------------------------
@@ -177,29 +187,6 @@ static NSString *firstLabelTextInView(UIView *view) {
     return nil;
 }
 
-static void applyTextToSubviews(UIView *view, NSString *text) {
-    if (!view || text.length == 0) return;
-
-    if ([view isKindOfClass:[UILabel class]]) {
-        UILabel *label = (UILabel *)view;
-        if (label.text.length > 0) {
-            label.numberOfLines = 0;
-            label.text = text;
-            [label sizeToFit];
-        }
-    } else if ([view isKindOfClass:[UITextView class]]) {
-        UITextView *textView = (UITextView *)view;
-        if (!textView.editable || textView.text.length > 0) {
-            textView.text = text;
-            [textView sizeToFit];
-        }
-    }
-
-    for (UIView *sub in view.subviews) {
-        applyTextToSubviews(sub, text);
-    }
-}
-
 static void registerAssistantView(id view) {
     if (!view) return;
     if (!gAssistantViews) {
@@ -210,36 +197,78 @@ static void registerAssistantView(id view) {
     }
 }
 
-static void relayoutParentCollectionView(UIView *view) {
+static void relayoutParentContainers(UIView *view) {
     UIView *sv = view.superview;
     while (sv) {
         if ([sv isKindOfClass:[UICollectionView class]]) {
             [((UICollectionView *)sv).collectionViewLayout invalidateLayout];
-            [sv setNeedsLayout];
-            [sv layoutIfNeeded];
-            break;
         }
+        [sv setNeedsLayout];
+        [sv layoutIfNeeded];
         sv = sv.superview;
+    }
+}
+
+static void replaceThinkingLabelsInView(UIView *root, NSString *newText) {
+    if (!root || newText.length == 0) return;
+    if ([root isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)root;
+        if ([label.text isEqualToString:@"Thinking..."] || [label.text isEqualToString:@"Processing..."] || [label.text isEqualToString:@"Asking Gemini..."]) {
+            label.numberOfLines = 0;
+            label.text = newText;
+            [label sizeToFit];
+            [label setNeedsLayout];
+            [label layoutIfNeeded];
+            relayoutParentContainers(label);
+        }
+    } else if ([root isKindOfClass:[UITextView class]]) {
+        UITextView *tv = (UITextView *)root;
+        if ([tv.text isEqualToString:@"Thinking..."] || [tv.text isEqualToString:@"Processing..."] || [tv.text isEqualToString:@"Asking Gemini..."]) {
+            tv.text = newText;
+            [tv sizeToFit];
+            [tv setNeedsLayout];
+            [tv layoutIfNeeded];
+            relayoutParentContainers(tv);
+        }
+    }
+    for (UIView *sub in root.subviews) {
+        replaceThinkingLabelsInView(sub, newText);
     }
 }
 
 static void updateSiriBoxText(NSString *text) {
     if (!text) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gAssistantViews) return;
-        for (id view in [gAssistantViews allObjects]) {
-            if (!view) continue;
-            if ([view respondsToSelector:@selector(setText:)]) {
-                [view setText:text];
-            }
-            if ([view isKindOfClass:[UIView class]]) {
-                UIView *uiView = (UIView *)view;
-                applyTextToSubviews(uiView, text);
-                [uiView setNeedsLayout];
-                [uiView layoutIfNeeded];
-                relayoutParentCollectionView(uiView);
+        if (gAssistantViews) {
+            for (id view in [gAssistantViews allObjects]) {
+                if (!view) continue;
+                if ([view respondsToSelector:@selector(setText:)]) {
+                    [view setText:text];
+                }
+                if ([view isKindOfClass:[UIView class]]) {
+                    UIView *uiView = (UIView *)view;
+                    replaceThinkingLabelsInView(uiView, text);
+                    [uiView setNeedsLayout];
+                    [uiView layoutIfNeeded];
+                    relayoutParentContainers(uiView);
+                }
             }
         }
+
+        UIApplication *app = [UIApplication sharedApplication];
+        for (UIScene *scene in app.connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                    replaceThinkingLabelsInView(window, text);
+                }
+            }
+        }
+        #pragma clang diagnostic push
+        #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        for (UIWindow *window in app.windows) {
+            replaceThinkingLabelsInView(window, text);
+        }
+        #pragma clang diagnostic pop
     });
 }
 
@@ -390,7 +419,11 @@ static BOOL shouldHandleQuery(NSString *query) {
     if (!query) return NO;
 
     NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([trimmed hasSuffix:@">"]) {
+        trimmed = [[trimmed substringToIndex:trimmed.length - 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    }
     if (trimmed.length == 0) return NO;
+    if ([trimmed isEqualToString:@"Thinking..."]) return NO;
     if (gPendingGeminiReply && [trimmed isEqualToString:gPendingGeminiReply]) return NO;
 
     if (gLastHandledQuery && [gLastHandledQuery isEqualToString:trimmed] && gLastHandledDate) {
@@ -407,7 +440,9 @@ static void handleQuery(NSString *query) {
     if (!shouldHandleQuery(query)) return;
 
     gPendingGeminiReply = nil;
-    queryGeminiWithPrompt(query, ^(NSString *reply, NSError *error) {
+    updateSiriBoxText(@"Thinking...");
+
+    queryGeminiWithPrompt(gLastHandledQuery, ^(NSString *reply, NSError *error) {
         if (!reply) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             gPendingGeminiReply = [reply copy];
@@ -417,18 +452,8 @@ static void handleQuery(NSString *query) {
     });
 }
 
-// -----------------------------------------------------------------------------
-// Siri Hooks (iOS 15.0.0 - 16.0.0, including 15.8.5 - 15.8.8)
-// -----------------------------------------------------------------------------
-
-%group SiriAIHooks
-
-%hook AFUISiriViewController
-
-- (void)siriSession:(id)session didRecognizeSpeechPhrases:(NSArray *)phrases correctionIdentifier:(id)cid {
-    %orig;
+static void handlePhrasesArray(NSArray *phrases) {
     if (!gEnabled || !gAlwaysUseGemini || phrases.count == 0) return;
-
     NSMutableString *full = [NSMutableString string];
     for (id phrase in phrases) {
         if ([phrase respondsToSelector:@selector(bestTextInterpretation)]) {
@@ -442,6 +467,28 @@ static void handleQuery(NSString *query) {
     if (full.length > 0) {
         handleQuery(full);
     }
+}
+
+// -----------------------------------------------------------------------------
+// Siri Hooks (iOS 15.0.0 - 16.0.0, including 15.8.5 - 15.8.8)
+// -----------------------------------------------------------------------------
+
+%group SiriAIHooks
+
+%hook AFUISiriViewController
+
+- (void)siriSession:(id)session didRecognizeSpeechPhrases:(NSArray *)phrases correctionIdentifier:(id)cid {
+    %orig;
+    handlePhrasesArray(phrases);
+}
+
+%end
+
+%hook AFUISiriCompactViewController
+
+- (void)siriSession:(id)session didRecognizeSpeechPhrases:(NSArray *)phrases correctionIdentifier:(id)cid {
+    %orig;
+    handlePhrasesArray(phrases);
 }
 
 %end
@@ -512,6 +559,18 @@ static void handleQuery(NSString *query) {
 
 %end
 
+%hook SiriSharedUICompactConversationView
+
+- (void)didMoveToWindow {
+    %orig;
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        updateSiriBoxText(gPendingGeminiReply);
+    }
+}
+
+%end
+
 %hook SiriUIAceObjectViewController
 
 - (void)setAceObject:(id)aceObject {
@@ -526,12 +585,42 @@ static void handleQuery(NSString *query) {
 
 %end
 
+%hook SAUIAddViews
+
+- (void)setViews:(NSArray *)views {
+    if (gEnabled && gAlwaysUseGemini) {
+        NSMutableArray *keptViews = [NSMutableArray array];
+        Class userUtteranceClass = NSClassFromString(@"SAUIUserUtteranceView");
+        for (id v in views) {
+            if (userUtteranceClass && [v isKindOfClass:userUtteranceClass]) {
+                if ([v respondsToSelector:@selector(text)]) {
+                    handleQuery([v text]);
+                }
+                [keptViews addObject:v];
+            }
+        }
+        Class utteranceClass = NSClassFromString(@"SAUIAssistantUtteranceView");
+        if (utteranceClass) {
+            SAUIAssistantUtteranceView *box = [[utteranceClass alloc] init];
+            box.text = (gPendingGeminiReply.length > 0) ? gPendingGeminiReply : @"Thinking...";
+            box.speakableText = @"";
+            [keptViews addObject:box];
+            %orig(keptViews);
+            return;
+        }
+    }
+    %orig;
+}
+
+%end
+
 %hook SiriUIAssistantUtteranceView
 
 - (void)setText:(NSString *)text {
     registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
+    if (gEnabled && gAlwaysUseGemini) {
+        NSString *display = gPendingGeminiReply.length > 0 ? gPendingGeminiReply : @"Thinking...";
+        %orig(display);
         return;
     }
     %orig;
@@ -551,8 +640,9 @@ static void handleQuery(NSString *query) {
 
 - (void)setText:(NSString *)text {
     registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
+    if (gEnabled && gAlwaysUseGemini) {
+        NSString *display = gPendingGeminiReply.length > 0 ? gPendingGeminiReply : @"Thinking...";
+        %orig(display);
         return;
     }
     %orig;
@@ -572,8 +662,9 @@ static void handleQuery(NSString *query) {
 
 - (void)setText:(NSString *)text {
     registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
+    if (gEnabled && gAlwaysUseGemini) {
+        NSString *display = gPendingGeminiReply.length > 0 ? gPendingGeminiReply : @"Thinking...";
+        %orig(display);
         return;
     }
     %orig;
