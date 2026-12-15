@@ -19,15 +19,14 @@ jobs:
 
       - name: Install Theos
         run: |
-          git clone --recursive https://github.com/theos/theos.git $HOME/theos
-          mkdir -p $HOME/theos/sdks
+          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          mkdir -p "$HOME/theos/sdks"
           git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          cp -r /tmp/sdks/iPhoneOS15.5.sdk $HOME/theos/sdks/ || cp -r /tmp/sdks/iPhoneOS*.sdk $HOME/theos/sdks/
+          cp -r /tmp/sdks/iPhoneOS15.5.sdk "$HOME/theos/sdks/" || cp -r /tmp/sdks/iPhoneOS*.sdk "$HOME/theos/sdks/"
 
       - name: Build Rootful DEB (iphoneos-arm)
-        env:
-          THEOS: ${{ env.HOME }}/theos
         run: |
+          export THEOS="$HOME/theos"
           make clean
           make package FINALPACKAGE=1
 
