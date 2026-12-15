@@ -10,7 +10,7 @@
 			<key>label</key>
 			<string>General</string>
 			<key>footerText</key>
-			<string>Rootful (iphoneos-arm) tweak for iOS 15.0.0 - 16.0.0 (including 15.8.5 - 15.8.8).</string>
+			<string>SiriAI (Rootful iphoneos-arm, iOS 15.0.0 - 16.0.0).</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -36,7 +36,7 @@
 			<key>key</key>
 			<string>alwaysUseGemini</string>
 			<key>label</key>
-			<string>Always Ask Gemini</string>
+			<string>Always Ask AI</string>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
@@ -50,7 +50,23 @@
 			<key>key</key>
 			<string>speakResponse</string>
 			<key>label</key>
-			<string>Speak Gemini Response</string>
+			<string>Speak Response</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string></string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>voiceId</string>
+			<key>label</key>
+			<string>Voice</string>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
@@ -58,9 +74,113 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>Gemini API &amp; Model Library</string>
+			<string>AI Provider</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<string>gemini</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>provider</string>
+			<key>validTitles</key>
+			<array>
+				<string>Gemini</string>
+				<string>ChatGPT (beta)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>gemini</string>
+				<string>chatgpt</string>
+			</array>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>id</key>
+			<string>LocalAIGroup</string>
+			<key>label</key>
+			<string>Local AI (beta)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>useLocalAI</string>
+			<key>label</key>
+			<string>Use Local AI (beta)</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>gemma-3-1b-it-Q4_K_M.gguf</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>localModel</string>
+			<key>label</key>
+			<string>Local Gemma Library (beta)</string>
+			<key>validTitles</key>
+			<array>
+				<string>Gemma 3 1B Q4_K_M (~800MB) (beta)</string>
+				<string>Gemma 3 1B Q8_0 (1.07GB) (beta)</string>
+				<string>Gemma 2 2B IQ3_M (1.39GB) (beta)</string>
+				<string>Gemma 2 2B Q4_K_M (1.71GB) (beta)</string>
+				<string>Gemma 2 2B Q5_K_M (1.92GB) (beta)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>gemma-3-1b-it-Q4_K_M.gguf</string>
+				<string>gemma-3-1b-it-Q8_0.gguf</string>
+				<string>gemma-2-2b-it-IQ3_M.gguf</string>
+				<string>gemma-2-2b-it-Q4_K_M.gguf</string>
+				<string>gemma-2-2b-it-Q5_K_M.gguf</string>
+			</array>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>openHuggingFaceLocalModel</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Get Local AI (Hugging Face)</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>localServerUrl</string>
+			<key>label</key>
+			<string>Local Server URL</string>
+			<key>placeholder</key>
+			<string>http://127.0.0.1:8080/v1/chat/completions</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Enter API</string>
 			<key>footerText</key>
-			<string>Gemini 2.x and lower are removed and blocked. Models marked (Paid) require a paid Gemini API billing tier.</string>
+			<string>Gemini models below 3.0 are blocked (Off falls back to Low on Gemini 4). All ChatGPT models require your own paid OpenAI API key.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -70,7 +190,7 @@
 			<key>key</key>
 			<string>apiKey</string>
 			<key>label</key>
-			<string>API Key</string>
+			<string>Gemini API Key</string>
 			<key>placeholder</key>
 			<string>AIza...</string>
 			<key>PostNotification</key>
@@ -80,7 +200,7 @@
 			<key>cell</key>
 			<string>PSLinkListCell</string>
 			<key>default</key>
-			<string>gemini-4-hydrogen</string>
+			<string>gemini-3.5-flash-lite</string>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
 			<key>detail</key>
@@ -120,6 +240,88 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>low</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>thinkingLevel</string>
+			<key>label</key>
+			<string>Thinking Level (Gemini)</string>
+			<key>validTitles</key>
+			<array>
+				<string>Off</string>
+				<string>Low</string>
+				<string>Medium</string>
+				<string>High</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>off</string>
+				<string>low</string>
+				<string>medium</string>
+				<string>high</string>
+			</array>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSecureEditTextCell</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>key</key>
+			<string>openaiApiKey</string>
+			<key>label</key>
+			<string>OpenAI API Key (Paid)</string>
+			<key>placeholder</key>
+			<string>sk-...</string>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>gpt-5-mini</string>
+			<key>defaults</key>
+			<string>com.terenceethan33.siriai</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>chatgptModel</string>
+			<key>label</key>
+			<string>ChatGPT Model (Paid) (beta)</string>
+			<key>validTitles</key>
+			<array>
+				<string>GPT-5.2 (Paid) (beta)</string>
+				<string>GPT-5 (Paid) (beta)</string>
+				<string>GPT-5 mini (Paid) (beta)</string>
+				<string>GPT-4.1 (Paid) (beta)</string>
+				<string>o4-mini (Paid) (beta)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>gpt-5.2</string>
+				<string>gpt-5</string>
+				<string>gpt-5-mini</string>
+				<string>gpt-4.1</string>
+				<string>o4-mini</string>
+			</array>
+			<key>PostNotification</key>
+			<string>com.terenceethan33.siriai/prefsChanged</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Prompt &amp; Apply</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSEditTextCell</string>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
@@ -131,10 +333,6 @@
 			<string>Answer concisely for voice playback.</string>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
 		</dict>
 		<dict>
 			<key>action</key>
