@@ -98,7 +98,10 @@ static void loadPreferences(void) {
     id enabledVal = [prefs objectForKey:@"enabled"];
     gEnabled = enabledVal ? [enabledVal boolValue] : YES;
 
-    id alwaysVal = [prefs objectForKey:@"alwaysUseGemini"];
+    id alwaysVal = [prefs objectForKey:@"alwaysAskGemini"];
+    if (!alwaysVal) {
+        alwaysVal = [prefs objectForKey:@"alwaysUseGemini"];
+    }
     gAlwaysUseGemini = alwaysVal ? [alwaysVal boolValue] : YES;
 
     id speakVal = [prefs objectForKey:@"speakResponse"];
@@ -139,6 +142,26 @@ static NSString *firstLabelTextInView(UIView *view) {
     return nil;
 }
 
+static void applyTextToSubviews(UIView *view, NSString *text) {
+    if (!view || text.length == 0) return;
+
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        if (label.text.length > 0) {
+            label.text = text;
+        }
+    } else if ([view isKindOfClass:[UITextView class]]) {
+        UITextView *textView = (UITextView *)view;
+        if (!textView.editable || textView.text.length > 0) {
+            textView.text = text;
+        }
+    }
+
+    for (UIView *sub in view.subviews) {
+        applyTextToSubviews(sub, text);
+    }
+}
+
 static void registerAssistantView(id view) {
     if (!view) return;
     if (!gAssistantViews) {
@@ -163,6 +186,7 @@ static void relayoutParentCollectionView(UIView *view) {
 }
 
 static void updateSiriBoxText(NSString *text) {
+    if (!text) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gAssistantViews) return;
         for (id view in [gAssistantViews allObjects]) {
@@ -172,6 +196,7 @@ static void updateSiriBoxText(NSString *text) {
             }
             if ([view isKindOfClass:[UIView class]]) {
                 UIView *uiView = (UIView *)view;
+                applyTextToSubviews(uiView, text);
                 [uiView setNeedsLayout];
                 [uiView layoutIfNeeded];
                 relayoutParentCollectionView(uiView);
@@ -328,6 +353,7 @@ static BOOL shouldHandleQuery(NSString *query) {
 
     NSString *trimmed = [query stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (trimmed.length == 0) return NO;
+    if (gPendingGeminiReply && [trimmed isEqualToString:gPendingGeminiReply]) return NO;
 
     if (gLastHandledQuery && [gLastHandledQuery isEqualToString:trimmed] && gLastHandledDate) {
         if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 3.0) {
@@ -509,33 +535,3 @@ static void handleQuery(NSString *query) {
 - (void)setText:(NSString *)text {
     registerAssistantView(self);
     if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
-        return;
-    }
-    %orig;
-}
-
-- (void)setSpeakableText:(NSString *)speakableText {
-    if (gEnabled && gAlwaysUseGemini) {
-        %orig(@"");
-        return;
-    }
-    %orig;
-}
-
-%end
-
-%end
-
-%ctor {
-    loadPreferences();
-    CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(),
-        NULL,
-        prefsChangedCallback,
-        CFSTR(kPrefsChangedNotification),
-        NULL,
-        CFNotificationSuspensionBehaviorDeliverImmediately
-    );
-    %init(SiriAIHooks);
-}
