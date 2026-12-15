@@ -463,4 +463,143 @@ static void handleQuery(NSString *query) {
     return t;
 }
 
--
+- (void)setText:(NSString *)text {
+    %orig;
+    handleQuery(text);
+}
+
+%end
+
+%hook SiriUIUserUtteranceView
+
+- (void)setText:(NSString *)text {
+    %orig;
+    handleQuery(text);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+%end
+
+%hook SiriSharedUIUserUtteranceView
+
+- (void)setText:(NSString *)text {
+    %orig;
+    handleQuery(text);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    NSString *t = firstLabelTextInView(self);
+    if (t.length > 0) handleQuery(t);
+}
+
+%end
+
+%hook SiriUIAceObjectViewController
+
+- (void)setAceObject:(id)aceObject {
+    %orig;
+    if (!gEnabled || !gAlwaysUseGemini || !aceObject) return;
+
+    Class userClass = NSClassFromString(@"SAUIUserUtteranceView");
+    if (userClass && [aceObject isKindOfClass:userClass] && [aceObject respondsToSelector:@selector(text)]) {
+        handleQuery([aceObject text]);
+    }
+}
+
+%end
+
+%hook SiriUIAssistantUtteranceView
+
+- (void)setText:(NSString *)text {
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        %orig(gPendingGeminiReply);
+        return;
+    }
+    %orig;
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        updateSiriBoxText(gPendingGeminiReply);
+    }
+}
+
+%end
+
+%hook SiriSharedUIAssistantUtteranceView
+
+- (void)setText:(NSString *)text {
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        %orig(gPendingGeminiReply);
+        return;
+    }
+    %orig;
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        updateSiriBoxText(gPendingGeminiReply);
+    }
+}
+
+%end
+
+%hook SAUIAssistantUtteranceView
+
+- (void)setText:(NSString *)text {
+    registerAssistantView(self);
+    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
+        %orig(gPendingGeminiReply);
+        return;
+    }
+    %orig;
+}
+
+- (void)setSpeakableText:(NSString *)speakableText {
+    if (gEnabled && gAlwaysUseGemini) {
+        %orig(@"");
+        return;
+    }
+    %orig;
+}
+
+%end
+
+%end
+
+%ctor {
+    loadPreferences();
+    CFNotificationCenterAddObserver(
+        CFNotificationCenterGetDarwinNotifyCenter(),
+        NULL,
+        prefsChangedCallback,
+        CFSTR(kPrefsChangedNotification),
+        NULL,
+        CFNotificationSuspensionBehaviorDeliverImmediately
+    );
+    %init(SiriAIHooks);
+}
