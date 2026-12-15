@@ -92,8 +92,8 @@ static NSDictionary<NSString *, NSString *> *geminiLibraryMap(void) {
         @"gemini 3.6 flash": @"gemini-3.6-flash",
         @"gemini 3.5 flash": @"gemini-3.5-flash",
         @"gemini 3.5 flash-lite": @"gemini-3.5-flash-lite",
-        @"gemini 3.1 pro (paid)": @"gemini-3.1-pro",
-        @"gemini 3.1 pro": @"gemini-3.1-pro",
+        @"gemini 3.1 pro (paid)": @"gemini-3.1-pro-preview",
+        @"gemini 3.1 pro": @"gemini-3.1-pro-preview",
         @"gemini 3.1 flash-lite": @"gemini-3.1-flash-lite",
     };
 }
@@ -183,12 +183,15 @@ static void applyTextToSubviews(UIView *view, NSString *text) {
     if ([view isKindOfClass:[UILabel class]]) {
         UILabel *label = (UILabel *)view;
         if (label.text.length > 0) {
+            label.numberOfLines = 0;
             label.text = text;
+            [label sizeToFit];
         }
     } else if ([view isKindOfClass:[UITextView class]]) {
         UITextView *textView = (UITextView *)view;
         if (!textView.editable || textView.text.length > 0) {
             textView.text = text;
+            [textView sizeToFit];
         }
     }
 
@@ -460,143 +463,4 @@ static void handleQuery(NSString *query) {
     return t;
 }
 
-- (void)setText:(NSString *)text {
-    %orig;
-    handleQuery(text);
-}
-
-%end
-
-%hook SiriUIUserUtteranceView
-
-- (void)setText:(NSString *)text {
-    %orig;
-    handleQuery(text);
-}
-
-- (void)didMoveToWindow {
-    %orig;
-    NSString *t = firstLabelTextInView(self);
-    if (t.length > 0) handleQuery(t);
-}
-
-- (void)layoutSubviews {
-    %orig;
-    NSString *t = firstLabelTextInView(self);
-    if (t.length > 0) handleQuery(t);
-}
-
-%end
-
-%hook SiriSharedUIUserUtteranceView
-
-- (void)setText:(NSString *)text {
-    %orig;
-    handleQuery(text);
-}
-
-- (void)didMoveToWindow {
-    %orig;
-    NSString *t = firstLabelTextInView(self);
-    if (t.length > 0) handleQuery(t);
-}
-
-- (void)layoutSubviews {
-    %orig;
-    NSString *t = firstLabelTextInView(self);
-    if (t.length > 0) handleQuery(t);
-}
-
-%end
-
-%hook SiriUIAceObjectViewController
-
-- (void)setAceObject:(id)aceObject {
-    %orig;
-    if (!gEnabled || !gAlwaysUseGemini || !aceObject) return;
-
-    Class userClass = NSClassFromString(@"SAUIUserUtteranceView");
-    if (userClass && [aceObject isKindOfClass:userClass] && [aceObject respondsToSelector:@selector(text)]) {
-        handleQuery([aceObject text]);
-    }
-}
-
-%end
-
-%hook SiriUIAssistantUtteranceView
-
-- (void)setText:(NSString *)text {
-    registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
-        return;
-    }
-    %orig;
-}
-
-- (void)didMoveToWindow {
-    %orig;
-    registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        updateSiriBoxText(gPendingGeminiReply);
-    }
-}
-
-%end
-
-%hook SiriSharedUIAssistantUtteranceView
-
-- (void)setText:(NSString *)text {
-    registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
-        return;
-    }
-    %orig;
-}
-
-- (void)didMoveToWindow {
-    %orig;
-    registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        updateSiriBoxText(gPendingGeminiReply);
-    }
-}
-
-%end
-
-%hook SAUIAssistantUtteranceView
-
-- (void)setText:(NSString *)text {
-    registerAssistantView(self);
-    if (gEnabled && gAlwaysUseGemini && gPendingGeminiReply.length > 0) {
-        %orig(gPendingGeminiReply);
-        return;
-    }
-    %orig;
-}
-
-- (void)setSpeakableText:(NSString *)speakableText {
-    if (gEnabled && gAlwaysUseGemini) {
-        %orig(@"");
-        return;
-    }
-    %orig;
-}
-
-%end
-
-%end
-
-%ctor {
-    loadPreferences();
-    CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(),
-        NULL,
-        prefsChangedCallback,
-        CFSTR(kPrefsChangedNotification),
-        NULL,
-        CFNotificationSuspensionBehaviorDeliverImmediately
-    );
-    %init(SiriAIHooks);
-}
+-
