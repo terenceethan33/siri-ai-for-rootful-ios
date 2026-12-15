@@ -2,34 +2,34 @@ name: Build Rootful DEB & Publish
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 jobs:
-  build:
+  build-deb:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Install ldid and dpkg
         run: brew install ldid dpkg
 
       - name: Install Theos
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
-          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
-
-      - name: Install iOS SDK
-        run: |
-          mkdir -p "$HOME/theos/sdks"
-          curl -L https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C /tmp
-          cp -R /tmp/sdks-master/iPhoneOS15.*.sdk "$HOME/theos/sdks/" || true
-          cp -R /tmp/sdks-master/iPhoneOS16.*.sdk "$HOME/theos/sdks/" || true
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          mkdir -p $HOME/theos/sdks
+          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
+          cp -r /tmp/sdks/iPhoneOS15.5.sdk $HOME/theos/sdks/ || cp -r /tmp/sdks/iPhoneOS*.sdk $HOME/theos/sdks/
 
       - name: Build Rootful DEB (iphoneos-arm)
+        env:
+          THEOS: ${{ env.HOME }}/theos
         run: |
-          make clean package FINALPACKAGE=1
+          make clean
+          make package FINALPACKAGE=1
 
       - name: Upload DEB Artifact
         uses: actions/upload-artifact@v4
@@ -38,25 +38,28 @@ jobs:
           path: packages/*.deb
 
   publish-to-apt:
-    needs: build
+    needs: build-deb
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Ethan's Repo
-        uses: actions/checkout@v4
-        with:
-          repository: terenceethan33/terenceethan33.github.io
-          token: ${{ secrets.REPO_PUSH_TOKEN }}
-
       - name: Download DEB Artifact
         uses: actions/download-artifact@v4
         with:
           name: com.terenceethan33.siriai-rootful-deb
-          path: debs
+          path: built-debs
 
-      - name: Commit and Push DEB
+      - name: Push DEB to Ethan's Repo
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add debs/*.deb
-          git diff --staged --quiet || git commit -m "Add SiriAI rootful DEB"
-          git push https://x-access-token:${{ secrets.REPO_PUSH_TOKEN }}@github.com/terenceethan33/terenceethan33.github.io.git main
+          git clone "https://x-access-token:${{ secrets.REPO_PUSH_TOKEN }}@github.com/terenceethan33/terenceethan33.github.io.git" apt-repo
+          mkdir -p apt-repo/debs
+          cp built-debs/*.deb apt-repo/debs/
+          cd apt-repo
+          git config user.name "terenceethan33"
+          git config user.email "terenceethan33@gmail.com"
+          git add debs/
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish SiriAI rootful DEB"
+            git push "https://x-access-token:${{ secrets.REPO_PUSH_TOKEN }}@github.com/terenceethan33/terenceethan33.github.io.git" main
+          else
+            echo "No changes to push."
+          fi
