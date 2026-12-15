@@ -144,16 +144,19 @@ static UIView *findHostViewForSiriBox(void) {
     if (gActiveSiriVC && gActiveSiriVC.view.window) {
         return gActiveSiriVC.view;
     }
+    UIWindow *bestWindow = nil;
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-        if (scene.activationState == UISceneActivationStateForegroundActive && [scene isKindOfClass:[UIWindowScene class]]) {
+        if ([scene isKindOfClass:[UIWindowScene class]]) {
             for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-                if (window.isKeyWindow && !window.hidden) {
-                    return window;
+                if (!window.hidden && window.alpha > 0.0) {
+                    if (!bestWindow || window.windowLevel >= bestWindow.windowLevel) {
+                        bestWindow = window;
+                    }
                 }
             }
         }
     }
-    return nil;
+    return bestWindow;
 }
 
 static void removeSiriAIBottomBox(void) {
@@ -236,6 +239,7 @@ static void showSiriAIBottomBox(NSString *queryText, NSString *replyText) {
         ]];
 
         [hostView addSubview:box];
+        [hostView bringSubviewToFront:box];
         [NSLayoutConstraint activateConstraints:@[
             [box.leadingAnchor constraintEqualToAnchor:hostView.leadingAnchor constant:16.0],
             [box.trailingAnchor constraintEqualToAnchor:hostView.trailingAnchor constant:-16.0],
@@ -461,6 +465,19 @@ static NSString *extractTextFromSpeechPhrases(NSArray *phrases) {
 
 %end
 
+%hook AFUISiriSession
+
+- (void)speechRecognized:(id)speech {
+    %orig;
+    if ([speech respondsToSelector:@selector(phrases)]) {
+        NSArray *phrases = [speech valueForKey:@"phrases"];
+        NSString *text = extractTextFromSpeechPhrases(phrases);
+        if (text) dispatchGeminiQuery(text);
+    }
+}
+
+%end
+
 %hook AFRequestInfo
 
 - (void)setText:(NSString *)text {
@@ -505,7 +522,14 @@ static NSString *extractTextFromSpeechPhrases(NSArray *phrases) {
     if (gEnabled && gAlwaysUseGemini && [views isKindOfClass:[NSArray class]]) {
         NSMutableArray *filtered = [NSMutableArray array];
         for (id item in views) {
-            if ([item isKindOfClass:NSClassFromString(@"SAUIAssistantUtteranceView")]) {
+            if ([item isKindOfClass:NSClassFromString(@"SAUIUserUtteranceView")]) {
+                if ([item respondsToSelector:@selector(text)]) {
+                    NSString *userText = [item valueForKey:@"text"];
+                    if ([userText isKindOfClass:[NSString class]] && userText.length > 0) {
+                        dispatchGeminiQuery(userText);
+                    }
+                }
+            } else if ([item isKindOfClass:NSClassFromString(@"SAUIAssistantUtteranceView")]) {
                 [item setValue:@"" forKey:@"text"];
                 [item setValue:@"" forKey:@"speakableText"];
                 [filtered addObject:item];
