@@ -177,16 +177,18 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>id</key>
+			<string>EnterAPIGroup</string>
 			<key>label</key>
 			<string>Enter API</string>
-			<key>footerText</key>
-			<string>Gemini models below 3.0 are blocked (Off falls back to Low on Gemini 4). All ChatGPT models require your own paid OpenAI API key.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSecureEditTextCell</string>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
+			<key>id</key>
+			<string>GeminiAPIKey</string>
 			<key>key</key>
 			<string>apiKey</string>
 			<key>label</key>
@@ -205,6 +207,8 @@
 			<string>com.terenceethan33.siriai</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>GeminiModel</string>
 			<key>key</key>
 			<string>model</string>
 			<key>label</key>
@@ -247,6 +251,8 @@
 			<string>com.terenceethan33.siriai</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>GeminiThinking</string>
 			<key>key</key>
 			<string>thinkingLevel</string>
 			<key>label</key>
@@ -273,6 +279,8 @@
 			<string>PSSecureEditTextCell</string>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
+			<key>id</key>
+			<string>OpenAIAPIKey</string>
 			<key>key</key>
 			<string>openaiApiKey</string>
 			<key>label</key>
@@ -291,6 +299,8 @@
 			<string>com.terenceethan33.siriai</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>ChatGPTModel</string>
 			<key>key</key>
 			<string>chatgptModel</string>
 			<key>label</key>
