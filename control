@@ -7,4 +7,3 @@ Maintainer: terenceethan33
 Author: terenceethan33
 Section: Tweaks
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.0)
-Depiction: https://github.com/terenceethan33/siri-ai-for-rootful-ios/releases
