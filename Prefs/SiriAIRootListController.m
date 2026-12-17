@@ -1,223 +1,394 @@
-#import "SiriAIRootListController.h"
+#import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
 #import <AVFoundation/AVFoundation.h>
 #import <UIKit/UIKit.h>
-#import <sys/utsname.h>
 #import <spawn.h>
+#import <sys/sysctl.h>
+#import <signal.h>
+#import <unistd.h>
 
-#define kModelsDir @"/var/mobile/Library/Application Support/SiriAI/models"
-#define kLlamaServerBin "/usr/bin/siriai-llama-server"
+extern char **environ;
 
-@interface PSSpecifier (SiriAI)
-- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
-- (id)propertyForKey:(NSString *)key;
-- (void)setProperty:(id)property forKey:(NSString *)key;
+static NSString *const kPrefsDomain = @"com.terenceethan33.siriai";
+static NSString *const kModelsDir = @"/var/mobile/Library/Application Support/SiriAI/models";
+static NSString *const kLlamaServerBin = @"/usr/bin/siriai-llama-server";
+static NSString *const kServerPIDFile = @"/tmp/siriai-llama-server.pid";
+
+static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *SiriAILocalModelMap(void) {
+    return @{
+        @"smollm2-135m-q4": @{
+            @"filename": @"SmolLM2-135M-Instruct-Q4_K_M.gguf",
+            @"url": @"https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+        },
+        @"smollm2-135m-q8": @{
+            @"filename": @"SmolLM2-135M-Instruct-Q8_0.gguf",
+            @"url": @"https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf"
+        },
+        @"smollm2-360m-q2": @{
+            @"filename": @"SmolLM2-360M-Instruct-Q2_K.gguf",
+            @"url": @"https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q2_K.gguf"
+        },
+        @"gemma-3-270m-q2": @{
+            @"filename": @"gemma-3-270m-it-Q2_K.gguf",
+            @"url": @"https://huggingface.co/unsloth/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q2_K.gguf"
+        },
+        @"gemma-3-270m-iq4xs": @{
+            @"filename": @"gemma-3-270m-it-IQ4_XS.gguf",
+            @"url": @"https://huggingface.co/unsloth/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-IQ4_XS.gguf"
+        },
+        @"gemma-3-270m-q3": @{
+            @"filename": @"gemma-3-270m-it-Q3_K_M.gguf",
+            @"url": @"https://huggingface.co/unsloth/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q3_K_M.gguf"
+        },
+        @"gemma-3-270m-q4": @{
+            @"filename": @"gemma-3-270m-it-Q4_K_M.gguf",
+            @"url": @"https://huggingface.co/second-state/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q4_K_M.gguf"
+        },
+        @"smollm2-360m-q4": @{
+            @"filename": @"SmolLM2-360M-Instruct-Q4_K_M.gguf",
+            @"url": @"https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf"
+        },
+        @"gemma-3-270m-q8": @{
+            @"filename": @"gemma-3-270m-it-Q8_0.gguf",
+            @"url": @"https://huggingface.co/second-state/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q8_0.gguf"
+        },
+        @"qwen2.5-0.5b-q4": @{
+            @"filename": @"qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            @"url": @"https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+        },
+        @"gemma-3-1b-q4": @{
+            @"filename": @"gemma-3-1b-it-Q4_K_M.gguf",
+            @"url": @"https://huggingface.co/lmstudio-community/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf"
+        },
+        @"gemma-3-1b-q8": @{
+            @"filename": @"google_gemma-3-1b-it-Q8_0.gguf",
+            @"url": @"https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q8_0.gguf"
+        },
+        @"gemma-2-2b-iq3": @{
+            @"filename": @"gemma-2-2b-it-IQ3_M.gguf",
+            @"url": @"https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-IQ3_M.gguf"
+        },
+        @"gemma-2-2b-q4": @{
+            @"filename": @"gemma-2-2b-it-Q4_K_M.gguf",
+            @"url": @"https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf"
+        },
+        @"gemma-2-2b-q5": @{
+            @"filename": @"gemma-2-2b-it-Q5_K_M.gguf",
+            @"url": @"https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q5_K_M.gguf"
+        }
+    };
+}
+
+static NSString *SiriAIDeviceMachine(void) {
+    size_t size = 0;
+    sysctlbyname("hw.machine", NULL, &size, NULL, 0);
+    if (size == 0) return @"";
+    char *machine = malloc(size);
+    if (!machine) return @"";
+    sysctlbyname("hw.machine", machine, &size, NULL, 0);
+    NSString *result = [NSString stringWithUTF8String:machine];
+    free(machine);
+    return result ?: @"";
+}
+
+static int SiriAIIPhoneMajor(void) {
+    NSString *machine = SiriAIDeviceMachine();
+    if (![machine hasPrefix:@"iPhone"]) return 0;
+    NSString *rest = [machine substringFromIndex:6];
+    NSArray<NSString *> *parts = [rest componentsSeparatedByString:@","];
+    return parts.count > 0 ? parts[0].intValue : 0;
+}
+
+static BOOL SiriAIIsA10OrNewer(void) {
+    NSString *machine = SiriAIDeviceMachine();
+    if ([machine hasPrefix:@"iPhone"]) {
+        return SiriAIIPhoneMajor() >= 9; // iPhone9,x (A10) and newer
+    }
+    return YES;
+}
+
+static BOOL SiriAIIsA10(void) {
+    NSString *machine = SiriAIDeviceMachine();
+    return [machine hasPrefix:@"iPhone9,"];
+}
+
+@interface SiriAIRootListController : PSListController <NSURLSessionDownloadDelegate>
+@property (nonatomic, strong) NSMutableDictionary<NSString *, PSSpecifier *> *cachedSpecifiers;
+@property (nonatomic, strong) NSURLSession *downloadSession;
+@property (nonatomic, strong) NSString *activeDownloadFilename;
+@property (nonatomic, strong) UIAlertController *progressAlert;
 @end
 
-@interface PSListController (SiriAI)
-- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier;
-@end
-
-@implementation SiriAIRootListController {
-    NSArray *_allSpecifiers;
-    NSString *_currentProvider;
-}
-
-- (NSString *)deviceHardwareModel {
-    struct utsname systemInfo;
-    uname(&systemInfo);
-    return [NSString stringWithCString:systemInfo.machine encoding:NSUTF8StringEncoding];
-}
-
-- (BOOL)isA11Hardware:(NSString *)machine {
-    NSSet *a11Models = [NSSet setWithObjects:
-        @"iPhone10,1", @"iPhone10,4",
-        @"iPhone10,2", @"iPhone10,5",
-        @"iPhone10,3", @"iPhone10,6",
-        nil];
-    return [a11Models containsObject:machine];
-}
-
-- (void)showAlert:(NSString *)title message:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                   message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-- (NSArray *)buildAllSpecifiers {
-    NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"Root" target:self] mutableCopy];
-
-    NSMutableArray *voiceTitles = [NSMutableArray arrayWithObjects:
-        @"Default",
-        @"Voice 1 (Bright)",
-        @"Voice 2 (Deep)",
-        @"Voice 3 (Fast)",
-        nil];
-    NSMutableArray *voiceValues = [NSMutableArray arrayWithObjects:
-        @"",
-        @"preset:voice1",
-        @"preset:voice2",
-        @"preset:voice3",
-        nil];
-
-    NSArray<AVSpeechSynthesisVoice *> *voices = [AVSpeechSynthesisVoice speechVoices];
-    NSArray<AVSpeechSynthesisVoice *> *sorted = [voices sortedArrayUsingComparator:^NSComparisonResult(AVSpeechSynthesisVoice *a, AVSpeechSynthesisVoice *b) {
-        BOOL aSiri = [a.identifier.lowercaseString containsString:@"siri"] || a.quality >= AVSpeechSynthesisVoiceQualityEnhanced;
-        BOOL bSiri = [b.identifier.lowercaseString containsString:@"siri"] || b.quality >= AVSpeechSynthesisVoiceQualityEnhanced;
-        if (aSiri != bSiri) return aSiri ? NSOrderedAscending : NSOrderedDescending;
-        return [a.name localizedCaseInsensitiveCompare:b.name];
-    }];
-
-    for (AVSpeechSynthesisVoice *v in sorted) {
-        if (!v.identifier || v.identifier.length == 0) continue;
-        BOOL isSiri = [v.identifier.lowercaseString containsString:@"siri"];
-        NSString *prefix = isSiri ? @"Siri - " : @"";
-        NSString *title = [NSString stringWithFormat:@"%@%@ (%@)", prefix, v.name ?: @"Voice", v.language ?: @""];
-        [voiceTitles addObject:title];
-        [voiceValues addObject:v.identifier];
-    }
-
-    NSString *machine = [self deviceHardwareModel];
-    BOOL a11 = [self isA11Hardware:machine];
-    NSString *localFooter = a11
-        ? [NSString stringWithFormat:@"A11 Neural Engine detected (%@). Place your .gguf file in:\n%@", machine, kModelsDir]
-        : [NSString stringWithFormat:@"Requires A11 iPhone (iPhone 8 / 8 Plus / X). Detected: %@ (A10 tuning in 2.0~beta4).", machine];
-
-    for (PSSpecifier *spec in specs) {
-        NSString *key = [spec propertyForKey:@"key"];
-        if ([key isEqualToString:@"voiceId"]) {
-            [spec setValues:voiceValues titles:voiceTitles];
-        }
-        NSString *specId = [spec propertyForKey:@"id"];
-        if ([specId isEqualToString:@"LocalAIGroup"]) {
-            [spec setProperty:localFooter forKey:@"footerText"];
-        }
-    }
-
-    return specs;
-}
+@implementation SiriAIRootListController
 
 - (NSArray *)specifiers {
-    if (!_allSpecifiers) {
-        _allSpecifiers = [self buildAllSpecifiers];
-    }
     if (!_specifiers) {
-        if (!_currentProvider) {
-            CFPreferencesAppSynchronize(CFSTR("com.terenceethan33.siriai"));
-            NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
-            _currentProvider = [prefs stringForKey:@"provider"] ?: @"gemini";
-        }
-        BOOL isChatGPT = [_currentProvider isEqualToString:@"chatgpt"];
-
-        NSSet *geminiOnlyIds = [NSSet setWithObjects:@"GeminiAPIKey", @"GeminiModel", @"GeminiThinking", nil];
-        NSSet *chatgptOnlyIds = [NSSet setWithObjects:@"OpenAIAPIKey", @"ChatGPTModel", nil];
-
-        NSMutableArray *filtered = [NSMutableArray array];
-        for (PSSpecifier *spec in _allSpecifiers) {
-            NSString *specId = [spec propertyForKey:@"id"];
-            if (isChatGPT && [geminiOnlyIds containsObject:specId]) continue;
-            if (!isChatGPT && [chatgptOnlyIds containsObject:specId]) continue;
-
-            if ([specId isEqualToString:@"EnterAPIGroup"]) {
-                NSString *footer = isChatGPT
-                    ? @"All ChatGPT models require your own paid OpenAI API key."
-                    : @"Models below 3.0 are blocked. Off falls back to Low on Gemini 4.";
-                [spec setProperty:footer forKey:@"footerText"];
+        _specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        self.cachedSpecifiers = [NSMutableDictionary dictionary];
+        for (PSSpecifier *spec in _specifiers) {
+            NSString *specID = [spec propertyForKey:@"id"];
+            if (specID.length > 0) {
+                self.cachedSpecifiers[specID] = spec;
             }
-            [filtered addObject:spec];
         }
-        _specifiers = filtered;
+        [self populateVoiceSpecifier];
+        if (!SiriAIIsA10OrNewer()) {
+            PSSpecifier *localToggle = self.cachedSpecifiers[@"UseLocalAI"];
+            if (localToggle) {
+                [localToggle setProperty:@NO forKey:@"enabled"];
+                [localToggle setProperty:@"Local AI (Requires A10+)" forKey:@"label"];
+            }
+        }
+        [self updateDynamicVisibilityAnimated:NO];
     }
     return _specifiers;
 }
 
+- (void)populateVoiceSpecifier {
+    PSSpecifier *voiceSpec = self.cachedSpecifiers[@"SelectedVoice"];
+    if (!voiceSpec) return;
+
+    NSMutableArray *values = [NSMutableArray arrayWithObjects:@"default", @"preset_bright", @"preset_deep", @"preset_fast", nil];
+    NSMutableArray *titles = [NSMutableArray arrayWithObjects:@"Default", @"Voice 1 (Bright)", @"Voice 2 (Deep)", @"Voice 3 (Fast)", nil];
+
+    NSArray<AVSpeechSynthesisVoice *> *voices = [AVSpeechSynthesisVoice speechVoices];
+    for (AVSpeechSynthesisVoice *v in voices) {
+        if ([v.language hasPrefix:@"en"] && v.identifier.length > 0) {
+            [values addObject:v.identifier];
+            NSString *qualityTag = (v.quality == AVSpeechSynthesisVoiceQualityEnhanced) ? @" (Enhanced)" : @"";
+            NSString *voiceName = v.name ?: v.identifier;
+            [titles addObject:[NSString stringWithFormat:@"%@ [%@]%@", voiceName, v.language, qualityTag]];
+        }
+    }
+    voiceSpec.values = values;
+    voiceSpec.titleDictionary = [NSDictionary dictionaryWithObjects:titles forKeys:values];
+}
+
+- (id)readPreferenceValue:(PSSpecifier *)specifier {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
+    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)[specifier propertyForKey:@"key"],
+                                                        (__bridge CFStringRef)kPrefsDomain);
+    if (value) {
+        return (__bridge_transfer id)value;
+    }
+    return [specifier propertyForKey:@"default"];
+}
+
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
-    [super setPreferenceValue:value specifier:specifier];
     NSString *key = [specifier propertyForKey:@"key"];
-    if ([key isEqualToString:@"provider"]) {
-        _currentProvider = [value isKindOfClass:[NSString class]] ? value : @"gemini";
-        [self reloadSpecifiers];
+    if (key.length > 0) {
+        CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                                 (__bridge CFPropertyListRef)value,
+                                 (__bridge CFStringRef)kPrefsDomain);
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.terenceethan33.siriai/prefsChanged"),
+                                             NULL, NULL, true);
+    }
+    if ([key isEqualToString:@"apiProvider"]) {
+        [self updateDynamicVisibilityAnimated:YES];
     }
 }
 
-- (void)openHuggingFaceLocalModel {
-    CFPreferencesAppSynchronize(CFSTR("com.terenceethan33.siriai"));
-    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
-    NSString *selected = [prefs stringForKey:@"localModel"] ?: @"gemma-3-1b-it-Q4_K_M.gguf";
+- (void)updateDynamicVisibilityAnimated:(BOOL)animated {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
+    NSNumber *providerNum = (__bridge_transfer NSNumber *)CFPreferencesCopyAppValue(CFSTR("apiProvider"),
+                                                                                    (__bridge CFStringRef)kPrefsDomain);
+    NSInteger provider = providerNum ? providerNum.integerValue : 0;
 
-    NSString *urlString = @"https://huggingface.co/lmstudio-community/gemma-3-1b-it-GGUF";
-    if ([selected containsString:@"gemma-3-1b-it-Q8_0"]) {
-        urlString = @"https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF";
-    } else if ([selected containsString:@"gemma-2-2b-it"]) {
-        urlString = @"https://huggingface.co/bartowski/gemma-2-2b-it-GGUF";
+    NSArray<NSString *> *geminiIDs = @[@"GeminiAPIKey", @"GeminiModel", @"GeminiThinking"];
+    NSArray<NSString *> *chatgptIDs = @[@"OpenAIAPIKey", @"ChatGPTModel"];
+
+    PSSpecifier *anchor = self.cachedSpecifiers[@"APIProvider"];
+    if (!anchor) return;
+
+    NSMutableArray *toRemove = [NSMutableArray array];
+    NSMutableArray *toInsert = [NSMutableArray array];
+
+    NSArray<NSString *> *showIDs = (provider == 1) ? chatgptIDs : geminiIDs;
+    NSArray<NSString *> *hideIDs = (provider == 1) ? geminiIDs : chatgptIDs;
+
+    for (NSString *specID in hideIDs) {
+        PSSpecifier *spec = self.cachedSpecifiers[specID];
+        if (spec && [self containsSpecifier:spec]) {
+            [toRemove addObject:spec];
+        }
+    }
+    for (NSString *specID in showIDs) {
+        PSSpecifier *spec = self.cachedSpecifiers[specID];
+        if (spec && ![self containsSpecifier:spec]) {
+            [toInsert addObject:spec];
+        }
     }
 
-    NSURL *url = [NSURL URLWithString:urlString];
-    if (url) {
-        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    if (toRemove.count > 0) {
+        [self removeContiguousSpecifiers:toRemove animated:animated];
+    }
+    if (toInsert.count > 0) {
+        [self insertContiguousSpecifiers:toInsert afterSpecifier:anchor animated:animated];
     }
 }
 
-- (void)startLlamaServer {
-    NSString *machine = [self deviceHardwareModel];
-    if (![self isA11Hardware:machine]) {
-        [self showAlert:@"Local AI (beta)"
-                message:[NSString stringWithFormat:@"Requires A11 iPhone (iPhone 8 / 8 Plus / X). Detected: %@.\n\nA10 tuning is coming in 2.0~beta4.", machine]];
+- (void)showAlertWithTitle:(NSString *)title message:(NSString *)message {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                       message:message
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+    });
+}
+
+- (NSString *)selectedLocalModelKey {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
+    NSString *key = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("localModel"),
+                                                                            (__bridge CFStringRef)kPrefsDomain);
+    return key.length > 0 ? key : @"gemma-3-270m-q4";
+}
+
+- (void)downloadSelectedLocalModel {
+    if (!SiriAIIsA10OrNewer()) {
+        [self showAlertWithTitle:@"Not Supported" message:@"Local AI requires an A10 device (iPhone 7) or newer."];
         return;
     }
 
-    CFPreferencesAppSynchronize(CFSTR("com.terenceethan33.siriai"));
-    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
-    NSString *modelFile = [prefs stringForKey:@"localModel"] ?: @"gemma-3-1b-it-Q4_K_M.gguf";
-    NSString *modelPath = [kModelsDir stringByAppendingPathComponent:modelFile];
+    NSString *key = [self selectedLocalModelKey];
+    NSDictionary *info = SiriAILocalModelMap()[key];
+    if (!info) {
+        [self showAlertWithTitle:@"Model Error" message:@"Selected model was not found in the library."];
+        return;
+    }
 
+    NSString *filename = info[@"filename"];
+    NSString *urlString = info[@"url"];
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm createDirectoryAtPath:kModelsDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *destPath = [kModelsDir stringByAppendingPathComponent:filename];
 
+    if ([fm fileExistsAtPath:destPath]) {
+        [self showAlertWithTitle:@"Already Downloaded" message:[NSString stringWithFormat:@"%@ is already saved in:\n%@", filename, kModelsDir]];
+        return;
+    }
+
+    self.activeDownloadFilename = filename;
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
+    self.downloadSession = [NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:[NSOperationQueue mainQueue]];
+    NSURL *url = [NSURL URLWithString:urlString];
+    NSURLSessionDownloadTask *task = [self.downloadSession downloadTaskWithURL:url];
+
+    self.progressAlert = [UIAlertController alertControllerWithTitle:@"Downloading Model"
+                                                             message:[NSString stringWithFormat:@"%@\n0%%", filename]
+                                                      preferredStyle:UIAlertControllerStyleAlert];
+    [self.progressAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+        [task cancel];
+    }]];
+    [self presentViewController:self.progressAlert animated:YES completion:nil];
+    [task resume];
+}
+
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)totalBytesWritten totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
+    if (totalBytesExpectedToWrite > 0 && self.progressAlert) {
+        double pct = (double)totalBytesWritten / (double)totalBytesExpectedToWrite * 100.0;
+        self.progressAlert.message = [NSString stringWithFormat:@"%@\n%.1f%%", self.activeDownloadFilename ?: @"Model", pct];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didFinishDownloadingToURL:(NSURL *)location {
+    NSString *destPath = [kModelsDir stringByAppendingPathComponent:self.activeDownloadFilename];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm removeItemAtPath:destPath error:nil];
+    NSError *err = nil;
+    [fm moveItemAtURL:location toURL:[NSURL fileURLWithPath:destPath] error:&err];
+
+    if (self.progressAlert) {
+        [self.progressAlert dismissViewControllerAnimated:YES completion:^{
+            self.progressAlert = nil;
+            if (err) {
+                [self showAlertWithTitle:@"Save Failed" message:err.localizedDescription];
+            } else {
+                [self showAlertWithTitle:@"Download Complete" message:[NSString stringWithFormat:@"Saved %@.\nTap Start Local Server to run it.", self.activeDownloadFilename]];
+            }
+        }];
+    }
+}
+
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    if (error && error.code != NSURLErrorCancelled) {
+        if (self.progressAlert) {
+            [self.progressAlert dismissViewControllerAnimated:YES completion:^{
+                self.progressAlert = nil;
+                [self showAlertWithTitle:@"Download Failed" message:error.localizedDescription];
+            }];
+        }
+    }
+}
+
+- (void)startLocalServer {
+    if (!SiriAIIsA10OrNewer()) {
+        [self showAlertWithTitle:@"Not Supported" message:@"Local AI requires A10 (iPhone 7) or newer."];
+        return;
+    }
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm isExecutableFileAtPath:kLlamaServerBin]) {
+        [self showAlertWithTitle:@"Server Binary Missing" message:@"Could not find executable /usr/bin/siriai-llama-server."];
+        return;
+    }
+
+    NSString *key = [self selectedLocalModelKey];
+    NSDictionary *info = SiriAILocalModelMap()[key];
+    NSString *modelPath = [kModelsDir stringByAppendingPathComponent:info[@"filename"] ?: @""];
     if (![fm fileExistsAtPath:modelPath]) {
-        [self showAlert:@"Model Not Found"
-                message:[NSString stringWithFormat:@"Download %@ from Hugging Face and place it in:\n%@", modelFile, kModelsDir]];
+        [self showAlertWithTitle:@"Model Not Found" message:@"Tap Download Selected Model first (or copy your .gguf file into /var/mobile/Library/Application Support/SiriAI/models/)."];
         return;
     }
 
-    if (![fm fileExistsAtPath:@kLlamaServerBin]) {
-        [self showAlert:@"Engine Missing"
-                message:@"siriai-llama-server was not found at /usr/bin/siriai-llama-server."];
-        return;
-    }
+    [self stopLocalServerSilently];
 
-    pid_t pid;
+    BOOL isA10 = SiriAIIsA10();
+    const char *ctxSize = isA10 ? "512" : "1024";
+    const char *threads = isA10 ? "2" : "4";
+
+    pid_t pid = 0;
     const char *args[] = {
-        kLlamaServerBin,
-        "-m", [modelPath UTF8String],
+        kLlamaServerBin.UTF8String,
+        "-m", modelPath.UTF8String,
         "--host", "127.0.0.1",
         "--port", "8080",
-        "-c", "1024",
+        "-c", ctxSize,
+        "-t", threads,
         NULL
     };
-    int status = posix_spawn(&pid, kLlamaServerBin, NULL, NULL, (char *const *)args, NULL);
-    if (status == 0) {
-        [self showAlert:@"llama.cpp Started"
-                message:[NSString stringWithFormat:@"Loading %@ on 127.0.0.1:8080.", modelFile]];
+
+    int status = posix_spawn(&pid, kLlamaServerBin.UTF8String, NULL, NULL, (char *const *)args, environ);
+    if (status == 0 && pid > 0) {
+        NSString *pidStr = [NSString stringWithFormat:@"%d", pid];
+        [pidStr writeToFile:kServerPIDFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [self showAlertWithTitle:@"Local Server Started"
+                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nURL: http://127.0.0.1:8080", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
     } else {
-        [self showAlert:@"Start Failed"
-                message:[NSString stringWithFormat:@"posix_spawn returned error code %d.", status]];
+        [self showAlertWithTitle:@"Launch Failed" message:[NSString stringWithFormat:@"posix_spawn returned %d", status]];
     }
 }
 
-- (void)stopLlamaServer {
-    pid_t pid;
-    const char *args[] = {"killall", "-9", "siriai-llama-server", NULL};
-    posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, NULL);
-    [self showAlert:@"llama.cpp Stopped" message:@"Local AI server stopped and memory freed."];
+- (void)stopLocalServerSilently {
+    NSString *pidStr = [NSString stringWithContentsOfFile:kServerPIDFile encoding:NSUTF8StringEncoding error:nil];
+    pid_t pid = (pid_t)pidStr.intValue;
+    if (pid > 0) {
+        kill(pid, SIGTERM);
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:kServerPIDFile error:nil];
 }
 
-- (void)respring {
+- (void)stopLocalServer {
+    [self stopLocalServerSilently];
+    [self showAlertWithTitle:@"Local Server Stopped" message:@"siriai-llama-server has been stopped."];
+}
+
+- (void)respringDevice {
     pid_t pid;
-    const char *args[] = {"killall", "-9", "SpringBoard", "assistantd", NULL};
-    posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, NULL);
+    const char *args[] = {"killall", "-9", "backboardd", NULL};
+    posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, environ);
 }
 
 @end
