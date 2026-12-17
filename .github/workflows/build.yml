@@ -33,17 +33,21 @@ jobs:
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_MACOSX_BUNDLE=OFF \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DGGML_METAL=OFF \
             -DGGML_OPENMP=OFF \
             -DLLAMA_BUILD_TESTS=OFF \
-            -DLLAMA_BUILD_EXAMPLES=ON \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
             -DLLAMA_BUILD_SERVER=ON \
             -DLLAMA_CURL=OFF
           cmake --build /tmp/llama-build --target llama-server -j4 --config Release
+          BIN_PATH=$(find /tmp/llama-build -type f -name llama-server | head -n 1)
+          test -n "$BIN_PATH"
           mkdir -p layout/usr/bin
-          cp /tmp/llama-build/bin/llama-server layout/usr/bin/siriai-llama-server
+          cp "$BIN_PATH" layout/usr/bin/siriai-llama-server
           ldid -S layout/usr/bin/siriai-llama-server
           chmod 755 layout/usr/bin/siriai-llama-server
 
