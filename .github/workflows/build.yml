@@ -2,9 +2,9 @@ name: Build Rootful DEB & Publish
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   release:
-    types: [published]
+    types: [ published ]
   workflow_dispatch:
 
 jobs:
@@ -14,21 +14,43 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install ldid and dpkg
-        run: brew install ldid dpkg
+      - name: Install ldid, dpkg, cmake
+        run: |
+          brew install ldid dpkg cmake
 
       - name: Install Theos
         run: |
           git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
           mkdir -p "$HOME/theos/sdks"
-          git clone --depth 1 https://github.com/theos/sdks.git /tmp/sdks
-          cp -r /tmp/sdks/iPhoneOS15.5.sdk "$HOME/theos/sdks/" || cp -r /tmp/sdks/iPhoneOS*.sdk "$HOME/theos/sdks/"
+          curl -L https://github.com/theos/sdks/archive/refs/heads/master.tar.gz | tar -xz -C /tmp
+          cp -R /tmp/sdks-master/iPhoneOS15.*.sdk "$HOME/theos/sdks/" || true
+          cp -R /tmp/sdks-master/iPhoneOS16.*.sdk "$HOME/theos/sdks/" || true
+
+      - name: Build llama.cpp Server (arm64 iOS 15+)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          cmake -S /tmp/llama.cpp -B /tmp/llama-build \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=OFF \
+            -DGGML_OPENMP=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=ON \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_CURL=OFF
+          cmake --build /tmp/llama-build --target llama-server -j4 --config Release
+          mkdir -p layout/usr/bin
+          cp /tmp/llama-build/bin/llama-server layout/usr/bin/siriai-llama-server
+          ldid -S layout/usr/bin/siriai-llama-server
+          chmod 755 layout/usr/bin/siriai-llama-server
 
       - name: Build Rootful DEB (iphoneos-arm)
         run: |
           export THEOS="$HOME/theos"
-          make clean
-          make package FINALPACKAGE=1
+          make clean package FINALPACKAGE=1
 
       - name: Upload DEB Artifact
         uses: actions/upload-artifact@v4
@@ -45,20 +67,18 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: com.terenceethan33.siriai-rootful-deb
-          path: built-debs
+          path: debs
 
-      - name: Push DEB to Ethan's Repo
+      - name: Push DEB to APT Repo
+        env:
+          REPO_PUSH_TOKEN: ${{ secrets.REPO_PUSH_TOKEN }}
         run: |
-          git clone "https://x-access-token:${{ secrets.REPO_PUSH_TOKEN }}@github.com/terenceethan33/terenceethan33.github.io.git" apt-repo
-          mkdir -p apt-repo/debs
-          cp built-debs/*.deb apt-repo/debs/
-          cd apt-repo
-          git config user.name "terenceethan33"
-          git config user.email "terenceethan33@gmail.com"
-          git add debs/
-          if ! git diff --cached --quiet; then
-            git commit -m "Publish SiriAI rootful DEB"
-            git push "https://x-access-token:${{ secrets.REPO_PUSH_TOKEN }}@github.com/terenceethan33/terenceethan33.github.io.git" main
-          else
-            echo "No changes to push."
-          fi
+          git clone https://x-access-token:${REPO_PUSH_TOKEN}@github.com/terenceethan33/terenceethan33.github.io.git /tmp/apt-repo
+          mkdir -p /tmp/apt-repo/debs
+          cp debs/*.deb /tmp/apt-repo/debs/
+          cd /tmp/apt-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add debs/*.deb
+          git commit -m "Publish SiriAI DEB release" || echo "No changes to commit"
+          git push
