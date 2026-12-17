@@ -3,11 +3,8 @@
 Rootful (`iphoneos-arm`) iOS 15.0.0–16.0.0 jailbreak tweak (`com.terenceethan33.siriai`).
 
 ## v2.0 beta 4 (Pre-release)
-**Bugs fixed **
--none
-
 **Added features**
--added A10 support 
+-added A8 to A10  support 
 -new models
 
 ## v2.0 beta 3 (Pre-release)
