@@ -10,7 +10,7 @@
 			<key>label</key>
 			<string>General</string>
 			<key>footerText</key>
-			<string>SiriAI (Rootful iphoneos-arm, iOS 15.0.0 - 16.0.0).</string>
+			<string>SiriAI 2.0 beta 3 (Rootful iphoneos-arm, iOS 15.0.0 - 16.0.0).</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -104,7 +104,7 @@
 			<key>id</key>
 			<string>LocalAIGroup</string>
 			<key>label</key>
-			<string>Local AI (beta)</string>
+			<string>Local AI (llama.cpp beta)</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -159,6 +159,22 @@
 			<string>PSButtonCell</string>
 			<key>label</key>
 			<string>Get Local AI (Hugging Face)</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>startLlamaServer</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Start llama.cpp Server (beta)</string>
+		</dict>
+		<dict>
+			<key>action</key>
+			<string>stopLlamaServer</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Stop llama.cpp Server</string>
 		</dict>
 		<dict>
 			<key>cell</key>
