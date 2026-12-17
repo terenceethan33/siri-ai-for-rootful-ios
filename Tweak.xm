@@ -1,29 +1,7 @@
-#import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
-#import <sys/utsname.h>
-#import <notify.h>
-
-#define kPrefsSuite @"com.terenceethan33.siriai"
-#define kPrefsChangedNotification "com.terenceethan33.siriai/prefsChanged"
-#define kSiriAIBoxTag 933015
-
-@interface AFRequestInfo : NSObject
-@property (nonatomic, copy) NSString *text;
-@end
-
-@interface SAUIUserUtteranceView : UIView
-@property (nonatomic, copy) NSString *text;
-@end
-
-@interface SAUIAssistantUtteranceView : UIView
-@property (nonatomic, copy) NSString *text;
-@property (nonatomic, copy) NSString *speakableText;
-@end
-
-@interface SAUIAddViews : NSObject
-@property (nonatomic, copy) NSArray *views;
-@end
+#import <dlfcn.h>
+#import <objc/runtime.h>
 
 @interface AFUISiriCompactViewController : UIViewController
 @end
@@ -31,745 +9,470 @@
 @interface AFUISiriViewController : UIViewController
 @end
 
-@interface SiriSharedUICompactConversationView : UIView
+@interface AFUISiriCompactView : UIView
 @end
 
-@interface SiriSharedUICompactAdditionalContentView : UIView
+@interface SiriUISnippetViewController : UIViewController
 @end
 
-@interface SiriSharedUICompactUserUtteranceView : UIView
+@interface VSSpeechSynthesizer : NSObject
+- (void)startSpeakingString:(NSString *)string toURL:(NSURL *)url withLanguageCode:(NSString *)code error:(NSError **)error;
+- (void)stopSpeakingAtNextBoundary:(int)boundary synchronously:(BOOL)sync error:(NSError **)error;
+@property (nonatomic, assign) float rate;
+@property (nonatomic, assign) float pitch;
+@property (nonatomic, assign) float volume;
 @end
 
-@interface SiriUIContentPlatterView : UIView
-@end
+static NSString *const kPrefsDomain = @"com.terenceethan33.siriai";
+static const NSInteger kOverlayTag = 994422;
 
-// -----------------------------------------------------------------------------
-// State & Preferences
-// -----------------------------------------------------------------------------
+static BOOL sEnabled = YES;
+static BOOL sUseLocalAI = NO;
+static NSString *sLocalServerURL = @"http://127.0.0.1:8080/v1/chat/completions";
+static NSString *sLocalModel = @"gemma-3-270m-q4";
+static NSInteger sAPIProvider = 0; // 0 = Gemini, 1 = ChatGPT (beta)
+static NSString *sGeminiAPIKey = @"";
+static NSString *sGeminiModel = @"gemini-3.5-flash";
+static NSString *sGeminiThinking = @"LOW";
+static NSString *sOpenAIAPIKey = @"";
+static NSString *sChatGPTModel = @"gpt-4.1-mini";
+static NSString *sSelectedVoice = @"default";
 
-static BOOL gEnabled = YES;
-static BOOL gAlwaysUseGemini = YES;
-static BOOL gSpeakResponse = YES;
-static BOOL gUseLocalAI = NO;
-static NSString *gProvider = @"gemini";
-static NSString *gAPIKey = @"";
-static NSString *gOpenAIAPIKey = @"";
-static NSString *gModel = @"gemini-3.5-flash-lite";
-static NSString *gChatGPTModel = @"gpt-5-mini";
-static NSString *gLocalServerUrl = @"http://127.0.0.1:8080/v1/chat/completions";
-static NSString *gLocalModel = @"gemma-3-1b-it-Q4_K_M.gguf";
-static NSString *gThinkingLevel = @"low";
-static NSString *gVoiceId = @"";
-static NSString *gSystemPrompt = @"You are SiriAI. Answer concisely in 1 to 3 clear sentences suitable for voice playback.";
+static AVSpeechSynthesizer *sAVSynthesizer = nil;
+static id sVSSynthesizer = nil;
+static NSURLSessionDataTask *sActiveTask = nil;
 
-static AVSpeechSynthesizer *gSynthesizer = nil;
-static NSString *gLastHandledQuery = nil;
-static NSDate *gLastHandledDate = nil;
-static NSUInteger gActiveQueryId = 0;
-static __weak UIViewController *gActiveSiriVC = nil;
+static void SiriAILoadPrefs(void) {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
 
-static NSString *deviceHardwareModel(void) {
-    struct utsname systemInfo;
-    uname(&systemInfo);
-    return [NSString stringWithCString:systemInfo.machine encoding:NSUTF8StringEncoding];
+    CFPropertyListRef enabledRef = CFPreferencesCopyAppValue(CFSTR("enabled"), (__bridge CFStringRef)kPrefsDomain);
+    sEnabled = enabledRef ? [(__bridge_transfer NSNumber *)enabledRef boolValue] : YES;
+
+    CFPropertyListRef localRef = CFPreferencesCopyAppValue(CFSTR("useLocalAI"), (__bridge CFStringRef)kPrefsDomain);
+    sUseLocalAI = localRef ? [(__bridge_transfer NSNumber *)localRef boolValue] : NO;
+
+    NSString *localURL = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("localServerURL"), (__bridge CFStringRef)kPrefsDomain);
+    sLocalServerURL = localURL.length > 0 ? localURL : @"http://127.0.0.1:8080/v1/chat/completions";
+
+    NSString *localModel = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("localModel"), (__bridge CFStringRef)kPrefsDomain);
+    sLocalModel = localModel.length > 0 ? localModel : @"gemma-3-270m-q4";
+
+    CFPropertyListRef providerRef = CFPreferencesCopyAppValue(CFSTR("apiProvider"), (__bridge CFStringRef)kPrefsDomain);
+    sAPIProvider = providerRef ? [(__bridge_transfer NSNumber *)providerRef integerValue] : 0;
+
+    NSString *gKey = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("geminiAPIKey"), (__bridge CFStringRef)kPrefsDomain);
+    sGeminiAPIKey = gKey ?: @"";
+
+    NSString *gModel = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("geminiModel"), (__bridge CFStringRef)kPrefsDomain);
+    sGeminiModel = gModel.length > 0 ? gModel : @"gemini-3.5-flash";
+
+    NSString *gThink = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("geminiThinking"), (__bridge CFStringRef)kPrefsDomain);
+    sGeminiThinking = gThink.length > 0 ? gThink : @"LOW";
+
+    NSString *oKey = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("openaiAPIKey"), (__bridge CFStringRef)kPrefsDomain);
+    sOpenAIAPIKey = oKey ?: @"";
+
+    NSString *cModel = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("chatgptModel"), (__bridge CFStringRef)kPrefsDomain);
+    sChatGPTModel = cModel.length > 0 ? cModel : @"gpt-4.1-mini";
+
+    NSString *voice = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("selectedVoice"), (__bridge CFStringRef)kPrefsDomain);
+    sSelectedVoice = voice.length > 0 ? voice : @"default";
 }
 
-static BOOL isA11Device(NSString *machine) {
-    NSSet *a11Models = [NSSet setWithObjects:
-        @"iPhone10,1", @"iPhone10,4",
-        @"iPhone10,2", @"iPhone10,5",
-        @"iPhone10,3", @"iPhone10,6",
-        nil];
-    return [a11Models containsObject:machine];
+static void SiriAIStopSpeech(void) {
+    if (sAVSynthesizer && sAVSynthesizer.isSpeaking) {
+        [sAVSynthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    }
+    if (sVSSynthesizer && [sVSSynthesizer respondsToSelector:@selector(stopSpeakingAtNextBoundary:synchronously:error:)]) {
+        NSError *err = nil;
+        [sVSSynthesizer stopSpeakingAtNextBoundary:0 synchronously:NO error:&err];
+    }
 }
 
-static NSString *normalizeModelId(NSString *rawModel) {
-    if (!rawModel || rawModel.length == 0) return @"gemini-3.5-flash-lite";
-    NSString *trimmed = [[rawModel stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+static void SiriAISpeakText(NSString *text) {
+    if (text.length == 0) return;
 
-    NSDictionary *geminiLibraryMap = @{
-        @"gemini-4-carbon": @"gemini-4-carbon",
-        @"gemini-4-neon": @"gemini-4-neon",
-        @"gemini-4-hydrogen": @"gemini-4-hydrogen",
-        @"gemini-3.8-flash": @"gemini-3.8-flash",
-        @"gemini-3.7-flash": @"gemini-3.7-flash",
-        @"gemini-3.6-flash": @"gemini-3.6-flash",
-        @"gemini-3.5-flash": @"gemini-3.5-flash",
-        @"gemini-3.5-flash-lite": @"gemini-3.5-flash-lite",
-        @"gemini-3.1-pro": @"gemini-3.1-pro-preview",
-        @"gemini-3.1-pro-preview": @"gemini-3.1-pro-preview",
-        @"gemini-3.1-flash-lite": @"gemini-3.1-flash-lite"
-    };
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SiriAIStopSpeech();
 
-    NSString *mapped = geminiLibraryMap[trimmed];
-    return mapped ? mapped : trimmed;
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        NSError *sessionErr = nil;
+        [session setCategory:AVAudioSessionCategoryPlayback
+                 withOptions:AVAudioSessionCategoryOptionDuckOthers
+                       error:&sessionErr];
+        [session setActive:YES error:&sessionErr];
+
+        float rate = 0.50f;
+        float pitch = 1.0f;
+        if ([sSelectedVoice isEqualToString:@"preset_bright"]) {
+            pitch = 1.15f;
+        } else if ([sSelectedVoice isEqualToString:@"preset_deep"]) {
+            pitch = 0.85f;
+        } else if ([sSelectedVoice isEqualToString:@"preset_fast"]) {
+            rate = 0.58f;
+        }
+
+        if ([sSelectedVoice isEqualToString:@"default"] || [sSelectedVoice hasPrefix:@"preset_"]) {
+            static dispatch_once_t onceToken;
+            dispatch_once(&onceToken, ^{
+                dlopen("/System/Library/PrivateFrameworks/VoiceServices.framework/VoiceServices", RTLD_LAZY);
+            });
+            Class vsClass = NSClassFromString(@"VSSpeechSynthesizer");
+            if (vsClass) {
+                if (!sVSSynthesizer) {
+                    sVSSynthesizer = [[vsClass alloc] init];
+                }
+                if (sVSSynthesizer) {
+                    if ([sVSSynthesizer respondsToSelector:@selector(setRate:)]) {
+                        ((VSSpeechSynthesizer *)sVSSynthesizer).rate = (rate == 0.58f) ? 1.15f : 1.0f;
+                    }
+                    if ([sVSSynthesizer respondsToSelector:@selector(setPitch:)]) {
+                        ((VSSpeechSynthesizer *)sVSSynthesizer).pitch = pitch;
+                    }
+                    if ([sVSSynthesizer respondsToSelector:@selector(setVolume:)]) {
+                        ((VSSpeechSynthesizer *)sVSSynthesizer).volume = 1.0f;
+                    }
+                    NSError *err = nil;
+                    [sVSSynthesizer startSpeakingString:text toURL:nil withLanguageCode:@"en-US" error:&err];
+                    if (!err) return;
+                }
+            }
+        }
+
+        if (!sAVSynthesizer) {
+            sAVSynthesizer = [[AVSpeechSynthesizer alloc] init];
+        }
+        AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:text];
+        utterance.rate = rate;
+        utterance.pitchMultiplier = pitch;
+
+        AVSpeechSynthesisVoice *chosenVoice = nil;
+        if (sSelectedVoice.length > 0 && ![sSelectedVoice isEqualToString:@"default"] && ![sSelectedVoice hasPrefix:@"preset_"]) {
+            chosenVoice = [AVSpeechSynthesisVoice voiceWithIdentifier:sSelectedVoice];
+        }
+        if (!chosenVoice) {
+            for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
+                if ([v.language hasPrefix:@"en"] && v.quality == AVSpeechSynthesisVoiceQualityEnhanced) {
+                    chosenVoice = v;
+                    break;
+                }
+            }
+        }
+        if (!chosenVoice) {
+            chosenVoice = [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
+        }
+        utterance.voice = chosenVoice;
+        [sAVSynthesizer speakUtterance:utterance];
+    });
 }
 
-static BOOL isModelBlocked(NSString *modelId) {
-    if (!modelId || modelId.length == 0) return YES;
-    NSString *lower = [modelId lowercaseString];
-
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"^gemini-([0-9]+)(?:\\.([0-9]+))?" options:0 error:nil];
-    NSTextCheckingResult *match = [regex firstMatchInString:lower options:0 range:NSMakeRange(0, lower.length)];
-    if (!match) return YES;
-
-    NSInteger major = [[lower substringWithRange:[match rangeAtIndex:1]] integerValue];
-    return (major < 3);
+static NSString *SiriAIResolvedGeminiModel(NSString *modelID) {
+    if ([modelID isEqualToString:@"gemini-3.1-pro"]) {
+        return @"gemini-3.1-pro-preview";
+    }
+    return modelID.length > 0 ? modelID : @"gemini-3.5-flash";
 }
 
-static NSString *resolvedGeminiThinkingLevel(NSString *modelId, NSString *prefLevel) {
-    NSString *lvl = [prefLevel lowercaseString] ?: @"low";
-    BOOL isGemini4 = [[modelId lowercaseString] hasPrefix:@"gemini-4"];
-    if ([lvl isEqualToString:@"off"]) {
+static NSString *SiriAIResolvedThinkingLevel(NSString *modelID, NSString *level) {
+    NSString *upper = [level uppercaseString];
+    BOOL isGemini4 = [modelID hasPrefix:@"gemini-4"];
+    if ([upper isEqualToString:@"OFF"]) {
         return isGemini4 ? @"LOW" : @"MINIMAL";
     }
-    if ([lvl isEqualToString:@"medium"]) return @"MEDIUM";
-    if ([lvl isEqualToString:@"high"]) return @"HIGH";
+    if ([upper isEqualToString:@"LOW"] || [upper isEqualToString:@"MEDIUM"] || [upper isEqualToString:@"HIGH"]) {
+        return upper;
+    }
     return @"LOW";
 }
 
-static void loadPreferences(void) {
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsSuite);
-    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:kPrefsSuite];
-
-    id enabledVal = [prefs objectForKey:@"enabled"];
-    gEnabled = enabledVal ? [enabledVal boolValue] : YES;
-
-    id alwaysVal = [prefs objectForKey:@"alwaysUseGemini"];
-    if (!alwaysVal) alwaysVal = [prefs objectForKey:@"alwaysAskGemini"];
-    gAlwaysUseGemini = alwaysVal ? [alwaysVal boolValue] : YES;
-
-    id speakVal = [prefs objectForKey:@"speakResponse"];
-    gSpeakResponse = speakVal ? [speakVal boolValue] : YES;
-
-    id localVal = [prefs objectForKey:@"useLocalAI"];
-    gUseLocalAI = localVal ? [localVal boolValue] : NO;
-
-    NSString *prov = [prefs stringForKey:@"provider"];
-    gProvider = (prov && prov.length > 0) ? prov : @"gemini";
-
-    NSString *key = [prefs stringForKey:@"apiKey"];
-    gAPIKey = key ? [key stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
-
-    NSString *oaiKey = [prefs stringForKey:@"openaiApiKey"];
-    gOpenAIAPIKey = oaiKey ? [oaiKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
-
-    NSString *model = [prefs stringForKey:@"model"];
-    gModel = normalizeModelId(model);
-
-    NSString *gptModel = [prefs stringForKey:@"chatgptModel"];
-    gChatGPTModel = (gptModel && gptModel.length > 0) ? gptModel : @"gpt-5-mini";
-
-    NSString *localUrl = [prefs stringForKey:@"localServerUrl"];
-    localUrl = localUrl ? [localUrl stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
-    gLocalServerUrl = (localUrl.length > 0) ? localUrl : @"http://127.0.0.1:8080/v1/chat/completions";
-
-    NSString *lModel = [prefs stringForKey:@"localModel"];
-    gLocalModel = (lModel && lModel.length > 0) ? lModel : @"gemma-3-1b-it-Q4_K_M.gguf";
-
-    NSString *think = [prefs stringForKey:@"thinkingLevel"];
-    gThinkingLevel = (think && think.length > 0) ? think : @"low";
-
-    NSString *voice = [prefs stringForKey:@"voiceId"];
-    gVoiceId = voice ?: @"";
-
-    NSString *sysPrompt = [prefs stringForKey:@"systemPrompt"];
-    if (sysPrompt && sysPrompt.length > 0) {
-        gSystemPrompt = sysPrompt;
-    }
-}
-
-static void prefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
-    loadPreferences();
-}
-
-// -----------------------------------------------------------------------------
-// Speech & Bottom Box UI
-// -----------------------------------------------------------------------------
-
-static void speakTextIfEnabled(NSString *text) {
-    if (!gSpeakResponse || text.length == 0) return;
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!gSynthesizer) {
-            gSynthesizer = [[AVSpeechSynthesizer alloc] init];
-        }
-        if (gSynthesizer.isSpeaking) {
-            [gSynthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
-        }
-        AVSpeechUtterance *utterance = [AVSpeechUtterance speechUtteranceWithString:text];
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate;
-
-        if ([gVoiceId isEqualToString:@"preset:voice1"]) {
-            utterance.pitchMultiplier = 1.15;
-            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.03;
-        } else if ([gVoiceId isEqualToString:@"preset:voice2"]) {
-            utterance.pitchMultiplier = 0.85;
-            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96;
-        } else if ([gVoiceId isEqualToString:@"preset:voice3"]) {
-            utterance.pitchMultiplier = 1.0;
-            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.12;
-        } else if (gVoiceId.length > 0) {
-            AVSpeechSynthesisVoice *customVoice = [AVSpeechSynthesisVoice voiceWithIdentifier:gVoiceId];
-            if (customVoice) {
-                utterance.voice = customVoice;
-            }
-        }
-
-        [gSynthesizer speakUtterance:utterance];
-    });
-}
-
-static UIView *findHostViewForSiriBox(void) {
-    if (gActiveSiriVC && gActiveSiriVC.view.window) {
-        return gActiveSiriVC.view;
-    }
-    UIWindow *bestWindow = nil;
+static UIView *SiriAIGetKeyWindow(void) {
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-        if ([scene isKindOfClass:[UIWindowScene class]]) {
-            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-                if (!window.hidden && window.alpha > 0.0) {
-                    if (!bestWindow || window.windowLevel >= bestWindow.windowLevel) {
-                        bestWindow = window;
-                    }
-                }
+        if ([scene isKindOfClass:[UIWindowScene class]] && scene.activationState == UISceneActivationStateForegroundActive) {
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            NSArray<UIWindow *> *windows = [ws valueForKey:@"windows"];
+            for (UIWindow *win in windows) {
+                if (win.isKeyWindow) return win;
             }
+            if (windows.count > 0) return windows.firstObject;
         }
     }
-    return bestWindow;
+    return nil;
 }
 
-static void removeSiriAIBottomBox(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (gActiveSiriVC && gActiveSiriVC.view) {
-            [[gActiveSiriVC.view viewWithTag:kSiriAIBoxTag] removeFromSuperview];
-        }
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-                    [[window viewWithTag:kSiriAIBoxTag] removeFromSuperview];
-                }
-            }
-        }
-    });
+static void SiriAIDismissOverlay(UIView *hostView) {
+    if (!hostView) return;
+    UIView *existing = [hostView viewWithTag:kOverlayTag];
+    if (existing) [existing removeFromSuperview];
 }
 
-static void showSiriAIBottomBox(NSString *queryText, NSString *replyText) {
+static void SiriAIShowBottomBox(UIView *hostView, NSString *text) {
+    if (!hostView || text.length == 0) return;
+
     dispatch_async(dispatch_get_main_queue(), ^{
-        UIView *hostView = findHostViewForSiriBox();
-        if (!hostView) return;
+        SiriAIDismissOverlay(hostView);
 
-        [[hostView viewWithTag:kSiriAIBoxTag] removeFromSuperview];
+        CGFloat w = hostView.bounds.size.width;
+        CGFloat safeBottom = 34.0;
+        if (@available(iOS 11.0, *)) {
+            safeBottom = MAX(hostView.safeAreaInsets.bottom, 20.0);
+        }
 
-        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+        UIBlurEffect *blur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
         UIVisualEffectView *box = [[UIVisualEffectView alloc] initWithEffect:blur];
-        box.tag = kSiriAIBoxTag;
-        box.translatesAutoresizingMaskIntoConstraints = NO;
+        box.tag = kOverlayTag;
         box.layer.cornerRadius = 22.0;
         box.layer.masksToBounds = YES;
-        box.alpha = 0.0;
+        box.layer.borderWidth = 0.6;
+        box.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+        box.translatesAutoresizingMaskIntoConstraints = NO;
 
-        UIStackView *stack = [[UIStackView alloc] init];
-        stack.axis = UILayoutConstraintAxisVertical;
-        stack.spacing = 6.0;
-        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        UIScrollView *scroll = [[UIScrollView alloc] init];
+        scroll.translatesAutoresizingMaskIntoConstraints = NO;
+        [box.contentView addSubview:scroll];
 
-        if (queryText.length > 0) {
-            UILabel *queryLabel = [[UILabel alloc] init];
-            queryLabel.text = queryText;
-            queryLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
-            queryLabel.textColor = [UIColor systemBlueColor];
-            queryLabel.numberOfLines = 2;
-            [stack addArrangedSubview:queryLabel];
-        }
-
-        UIScrollView *scrollView = [[UIScrollView alloc] init];
-        scrollView.translatesAutoresizingMaskIntoConstraints = NO;
-        scrollView.showsVerticalScrollIndicator = YES;
-
-        UILabel *replyLabel = [[UILabel alloc] init];
-        replyLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        replyLabel.text = replyText;
-        replyLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
-        replyLabel.textColor = [UIColor labelColor];
-        replyLabel.numberOfLines = 0;
-
-        [scrollView addSubview:replyLabel];
-        [NSLayoutConstraint activateConstraints:@[
-            [replyLabel.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
-            [replyLabel.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor],
-            [replyLabel.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
-            [replyLabel.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor],
-            [replyLabel.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor]
-        ]];
-
-        NSLayoutConstraint *heightConstraint = [scrollView.heightAnchor constraintEqualToAnchor:replyLabel.heightAnchor];
-        heightConstraint.priority = UILayoutPriorityDefaultHigh;
-        NSLayoutConstraint *maxHeightConstraint = [scrollView.heightAnchor constraintLessThanOrEqualToConstant:220.0];
-        [NSLayoutConstraint activateConstraints:@[heightConstraint, maxHeightConstraint]];
-
-        [stack addArrangedSubview:scrollView];
-
-        [box.contentView addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[
-            [stack.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:14.0],
-            [stack.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-14.0],
-            [stack.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:16.0],
-            [stack.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-16.0]
-        ]];
+        UILabel *label = [[UILabel alloc] init];
+        label.text = text;
+        label.textColor = [UIColor whiteColor];
+        label.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightRegular];
+        label.numberOfLines = 0;
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        [scroll addSubview:label];
 
         [hostView addSubview:box];
-        [hostView bringSubviewToFront:box];
+
+        CGFloat maxHeight = MIN(hostView.bounds.size.height * 0.42, 320.0);
         [NSLayoutConstraint activateConstraints:@[
             [box.leadingAnchor constraintEqualToAnchor:hostView.leadingAnchor constant:16.0],
             [box.trailingAnchor constraintEqualToAnchor:hostView.trailingAnchor constant:-16.0],
-            [box.bottomAnchor constraintEqualToAnchor:hostView.safeAreaLayoutGuide.bottomAnchor constant:-96.0]
+            [box.bottomAnchor constraintEqualToAnchor:hostView.bottomAnchor constant:-(safeBottom + 64.0)],
+            [box.heightAnchor constraintLessThanOrEqualToConstant:maxHeight],
+
+            [scroll.topAnchor constraintEqualToAnchor:box.contentView.topAnchor constant:14.0],
+            [scroll.bottomAnchor constraintEqualToAnchor:box.contentView.bottomAnchor constant:-14.0],
+            [scroll.leadingAnchor constraintEqualToAnchor:box.contentView.leadingAnchor constant:16.0],
+            [scroll.trailingAnchor constraintEqualToAnchor:box.contentView.trailingAnchor constant:-16.0],
+
+            [label.topAnchor constraintEqualToAnchor:scroll.topAnchor],
+            [label.bottomAnchor constraintEqualToAnchor:scroll.bottomAnchor],
+            [label.leadingAnchor constraintEqualToAnchor:scroll.leadingAnchor],
+            [label.trailingAnchor constraintEqualToAnchor:scroll.trailingAnchor],
+            [label.widthAnchor constraintEqualToAnchor:scroll.widthAnchor],
         ]];
 
-        [UIView animateWithDuration:0.22 animations:^{
-            box.alpha = 1.0;
-        }];
+        CGSize fitSize = [label sizeThatFits:CGSizeMake(MAX(w - 64.0, 200.0), CGFLOAT_MAX)];
+        CGFloat desiredHeight = MIN(fitSize.height + 28.0, maxHeight);
+        [box.heightAnchor constraintEqualToConstant:MAX(desiredHeight, 56.0)].active = YES;
     });
 }
 
-// -----------------------------------------------------------------------------
-// AI Clients (Gemini, ChatGPT, Local AI)
-// -----------------------------------------------------------------------------
+static void SiriAIQueryBackend(NSString *prompt, UIView *hostView) {
+    if (prompt.length == 0) return;
+    SiriAILoadPrefs();
+    if (!sEnabled) return;
 
-static void queryGeminiWithPrompt(NSString *prompt, void (^completion)(NSString * _Nullable reply, NSError * _Nullable error)) {
-    if (isModelBlocked(gModel)) {
-        if (completion) {
-            completion([NSString stringWithFormat:@"Blocked model: %@. Select Gemini 3.x or 4.x in Settings > SiriAI.", gModel], nil);
-        }
-        return;
+    if (sActiveTask) {
+        [sActiveTask cancel];
+        sActiveTask = nil;
     }
 
-    if (gAPIKey.length == 0) {
-        if (completion) {
-            completion(@"Please set your Gemini API key in Settings > SiriAI.", nil);
-        }
-        return;
-    }
+    NSURL *url = nil;
+    NSMutableURLRequest *req = nil;
+    NSDictionary *body = nil;
+    BOOL usingOpenAIFormat = NO;
 
-    NSString *urlString = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent", gModel];
-    NSURL *url = [NSURL URLWithString:urlString];
-    if (!url) {
-        if (completion) completion(@"Invalid Gemini model name configured in Settings.", nil);
-        return;
-    }
-
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    request.HTTPMethod = @"POST";
-    request.timeoutInterval = 90.0;
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    [request setValue:gAPIKey forHTTPHeaderField:@"x-goog-api-key"];
-
-    NSString *thinkLevel = resolvedGeminiThinkingLevel(gModel, gThinkingLevel);
-    NSDictionary *body = @{
-        @"systemInstruction": @{
-            @"parts": @[@{ @"text": gSystemPrompt }]
-        },
-        @"generationConfig": @{
-            @"thinkingConfig": @{
-                @"thinkingLevel": thinkLevel
-            }
-        },
-        @"contents": @[
-            @{
-                @"role": @"user",
-                @"parts": @[@{ @"text": prompt ?: @"" }]
-            }
-        ]
-    };
-
-    NSError *jsonError = nil;
-    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:&jsonError];
-    if (jsonError || !bodyData) {
-        if (completion) completion(nil, jsonError);
-        return;
-    }
-    request.HTTPBody = bodyData;
-
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if (error) {
-            if (completion) completion([NSString stringWithFormat:@"Gemini request failed: %@", error.localizedDescription], error);
+    if (sUseLocalAI) {
+        url = [NSURL URLWithString:sLocalServerURL];
+        if (!url) {
+            SiriAIShowBottomBox(hostView, @"Invalid Local AI Server URL in Settings.");
             return;
         }
-
-        NSError *parseError = nil;
-        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
-        if (parseError || ![json isKindOfClass:[NSDictionary class]]) {
-            if (completion) completion(@"Failed to parse Gemini response.", parseError);
+        usingOpenAIFormat = YES;
+        body = @{
+            @"model": sLocalModel ?: @"gemma-3-270m-q4",
+            @"messages": @[
+                @{@"role": @"system", @"content": @"You are a concise voice assistant. Reply briefly in plain text."},
+                @{@"role": @"user", @"content": prompt}
+            ],
+            @"max_tokens": @180,
+            @"temperature": @0.7
+        };
+        req = [NSMutableURLRequest requestWithURL:url];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    } else if (sAPIProvider == 1) {
+        if (sOpenAIAPIKey.length == 0) {
+            SiriAIShowBottomBox(hostView, @"Add your OpenAI API key in SiriAI Settings.");
             return;
         }
-
-        NSDictionary *apiError = json[@"error"];
-        if ([apiError isKindOfClass:[NSDictionary class]]) {
-            NSString *msg = apiError[@"message"] ?: @"Unknown API error";
-            if (completion) completion([NSString stringWithFormat:@"Gemini API error: %@", msg], nil);
+        url = [NSURL URLWithString:@"https://api.openai.com/v1/chat/completions"];
+        usingOpenAIFormat = YES;
+        body = @{
+            @"model": sChatGPTModel ?: @"gpt-4.1-mini",
+            @"messages": @[
+                @{@"role": @"system", @"content": @"You are a concise voice assistant. Reply briefly in plain text."},
+                @{@"role": @"user", @"content": prompt}
+            ],
+            @"max_tokens": @300
+        };
+        req = [NSMutableURLRequest requestWithURL:url];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+        [req setValue:[NSString stringWithFormat:@"Bearer %@", sOpenAIAPIKey] forHTTPHeaderField:@"Authorization"];
+    } else {
+        if (sGeminiAPIKey.length == 0) {
+            SiriAIShowBottomBox(hostView, @"Add your Gemini API key in SiriAI Settings.");
             return;
         }
-
-        NSArray *candidates = json[@"candidates"];
-        NSDictionary *firstCandidate = [candidates firstObject];
-        NSDictionary *content = firstCandidate[@"content"];
-        NSArray *parts = content[@"parts"];
-        NSMutableString *fullText = [NSMutableString string];
-        for (NSDictionary *part in parts) {
-            NSString *t = part[@"text"];
-            if ([t isKindOfClass:[NSString class]]) {
-                [fullText appendString:t];
-            }
-        }
-
-        NSString *result = [fullText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (result.length == 0) result = @"Gemini returned an empty response.";
-        if (completion) completion(result, nil);
-    }];
-    [task resume];
-}
-
-static void queryOpenAICompatible(NSURL *url, NSString *apiKey, NSString *model, NSString *prompt, NSString *label, void (^completion)(NSString * _Nullable reply, NSError * _Nullable error)) {
-    if (!url) {
-        if (completion) completion([NSString stringWithFormat:@"Invalid %@ server URL.", label], nil);
-        return;
-    }
-
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
-    request.HTTPMethod = @"POST";
-    request.timeoutInterval = 90.0;
-    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    if (apiKey.length > 0) {
-        [request setValue:[NSString stringWithFormat:@"Bearer %@", apiKey] forHTTPHeaderField:@"Authorization"];
-    }
-
-    NSDictionary *body = @{
-        @"model": model ?: @"gpt-5-mini",
-        @"messages": @[
-            @{ @"role": @"system", @"content": gSystemPrompt },
-            @{ @"role": @"user", @"content": prompt ?: @"" }
-        ]
-    };
-
-    NSError *jsonError = nil;
-    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:body options:0 error:&jsonError];
-    if (jsonError || !bodyData) {
-        if (completion) completion(nil, jsonError);
-        return;
-    }
-    request.HTTPBody = bodyData;
-
-    NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if (error) {
-            if (completion) completion([NSString stringWithFormat:@"%@ request failed: %@", label, error.localizedDescription], error);
-            return;
-        }
-
-        NSError *parseError = nil;
-        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&parseError];
-        if (parseError || ![json isKindOfClass:[NSDictionary class]]) {
-            if (completion) completion([NSString stringWithFormat:@"Failed to parse %@ response.", label], parseError);
-            return;
-        }
-
-        NSDictionary *apiError = json[@"error"];
-        if ([apiError isKindOfClass:[NSDictionary class]]) {
-            NSString *msg = apiError[@"message"] ?: @"Unknown API error";
-            if (completion) completion([NSString stringWithFormat:@"%@ error: %@", label, msg], nil);
-            return;
-        }
-
-        NSArray *choices = json[@"choices"];
-        NSDictionary *firstChoice = [choices firstObject];
-        NSDictionary *message = firstChoice[@"message"];
-        NSString *content = message[@"content"];
-        NSString *result = [content isKindOfClass:[NSString class]]
-            ? [content stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-            : @"";
-        if (result.length == 0) result = [NSString stringWithFormat:@"%@ returned an empty response.", label];
-        if (completion) completion(result, nil);
-    }];
-    [task resume];
-}
-
-static void queryAIWithPrompt(NSString *prompt, void (^completion)(NSString * _Nullable reply, NSError * _Nullable error)) {
-    if (gUseLocalAI || [gProvider isEqualToString:@"local"]) {
-        NSString *machine = deviceHardwareModel();
-        if (!isA11Device(machine)) {
-            if (completion) {
-                completion([NSString stringWithFormat:@"Local AI (beta) requires an A11 iPhone (iPhone 8 / 8 Plus / X) for the Neural Engine. Detected: %@. A10 support coming soon.", machine], nil);
-            }
-            return;
-        }
-        queryOpenAICompatible([NSURL URLWithString:gLocalServerUrl], @"", gLocalModel, prompt, @"Local AI (beta)", completion);
-        return;
-    }
-
-    if ([gProvider isEqualToString:@"chatgpt"]) {
-        if (gOpenAIAPIKey.length == 0) {
-            if (completion) completion(@"Please set your paid OpenAI API key in Settings > SiriAI.", nil);
-            return;
-        }
-        queryOpenAICompatible([NSURL URLWithString:@"https://api.openai.com/v1/chat/completions"], gOpenAIAPIKey, gChatGPTModel, prompt, @"ChatGPT (beta)", completion);
-        return;
-    }
-
-    queryGeminiWithPrompt(prompt, completion);
-}
-
-static BOOL shouldHandleQuery(NSString *query) {
-    if (!gEnabled || !gAlwaysUseGemini) return NO;
-    if (!query || query.length == 0) return NO;
-
-    if (gLastHandledQuery && [gLastHandledQuery isEqualToString:query] && gLastHandledDate) {
-        if ([[NSDate date] timeIntervalSinceDate:gLastHandledDate] < 3.0) {
-            return NO;
-        }
-    }
-    gLastHandledQuery = [query copy];
-    gLastHandledDate = [NSDate date];
-    return YES;
-}
-
-static void dispatchAIQuery(NSString *query) {
-    if (!shouldHandleQuery(query)) return;
-
-    removeSiriAIBottomBox();
-    gActiveQueryId++;
-    NSUInteger queryId = gActiveQueryId;
-
-    queryAIWithPrompt(query, ^(NSString *reply, NSError *error) {
-        if (queryId != gActiveQueryId || !reply) return;
-        speakTextIfEnabled(reply);
-        showSiriAIBottomBox(query, reply);
-    });
-}
-
-static NSString *extractTextFromSpeechPhrases(NSArray *phrases) {
-    if (![phrases isKindOfClass:[NSArray class]] || phrases.count == 0) return nil;
-    NSMutableArray *parts = [NSMutableArray array];
-    for (id phrase in phrases) {
-        id best = nil;
-        if ([phrase respondsToSelector:@selector(bestInterpretation)]) {
-            best = [phrase valueForKey:@"bestInterpretation"];
-        } else if ([phrase respondsToSelector:@selector(interpretations)]) {
-            NSArray *interps = [phrase valueForKey:@"interpretations"];
-            best = [interps firstObject];
-        }
-        if ([best respondsToSelector:@selector(text)]) {
-            NSString *t = [best valueForKey:@"text"];
-            if ([t isKindOfClass:[NSString class]] && t.length > 0) {
-                [parts addObject:t];
-                continue;
-            }
-        }
-        if ([best respondsToSelector:@selector(tokens)]) {
-            NSArray *tokens = [best valueForKey:@"tokens"];
-            NSMutableArray *tokenStrings = [NSMutableArray array];
-            for (id tok in tokens) {
-                if ([tok respondsToSelector:@selector(text)]) {
-                    NSString *tt = [tok valueForKey:@"text"];
-                    if ([tt isKindOfClass:[NSString class]] && tt.length > 0) {
-                        [tokenStrings addObject:tt];
-                    }
+        NSString *resolvedModel = SiriAIResolvedGeminiModel(sGeminiModel);
+        NSString *endpoint = @"https://generativelanguage.googleapis.com/v1beta/models";
+        NSString *urlStr = [NSString stringWithFormat:@"%@/%@:generateContent?key=%@", endpoint, resolvedModel, sGeminiAPIKey];
+        url = [NSURL URLWithString:urlStr];
+        NSString *thinkLevel = SiriAIResolvedThinkingLevel(resolvedModel, sGeminiThinking);
+        body = @{
+            @"contents": @[
+                @{
+                    @"parts": @[
+                        @{@"text": prompt}
+                    ]
+                }
+            ],
+            @"generationConfig": @{
+                @"thinkingConfig": @{
+                    @"thinkingLevel": thinkLevel
                 }
             }
-            if (tokenStrings.count > 0) {
-                [parts addObject:[tokenStrings componentsJoinedByString:@" "]];
+        };
+        req = [NSMutableURLRequest requestWithURL:url];
+        [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    }
+
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 90.0;
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration defaultSessionConfiguration];
+    config.timeoutIntervalForRequest = 90.0;
+    config.timeoutIntervalForResource = 90.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
+
+    sActiveTask = [session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (error) {
+            if (error.code == NSURLErrorCancelled) return;
+            NSString *msg = sUseLocalAI
+                ? [NSString stringWithFormat:@"Local AI error: %@\nMake sure you tapped Start Local Server in Settings.", error.localizedDescription]
+                : [NSString stringWithFormat:@"Request error: %@", error.localizedDescription];
+            SiriAIShowBottomBox(hostView, msg);
+            return;
+        }
+        if (!data) {
+            SiriAIShowBottomBox(hostView, @"Empty response from AI server.");
+            return;
+        }
+
+        NSError *jsonErr = nil;
+        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+        if (jsonErr || ![json isKindOfClass:[NSDictionary class]]) {
+            SiriAIShowBottomBox(hostView, @"Could not parse AI response.");
+            return;
+        }
+
+        NSString *reply = nil;
+        if (usingOpenAIFormat) {
+            NSArray *choices = json[@"choices"];
+            if ([choices isKindOfClass:[NSArray class]] && choices.count > 0) {
+                reply = choices[0][@"message"][@"content"];
+            }
+            if (!reply && json[@"error"][@"message"]) {
+                reply = [NSString stringWithFormat:@"Error: %@", json[@"error"][@"message"]];
+            }
+        } else {
+            NSArray *candidates = json[@"candidates"];
+            if ([candidates isKindOfClass:[NSArray class]] && candidates.count > 0) {
+                NSArray *parts = candidates[0][@"content"][@"parts"];
+                if ([parts isKindOfClass:[NSArray class]] && parts.count > 0) {
+                    reply = parts[0][@"text"];
+                }
+            }
+            if (!reply && json[@"error"][@"message"]) {
+                reply = [NSString stringWithFormat:@"Gemini Error: %@", json[@"error"][@"message"]];
             }
         }
-    }
-    NSString *joined = [[parts componentsJoinedByString:@" "] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return joined.length > 0 ? joined : nil;
+
+        if (reply.length == 0) {
+            reply = @"No answer returned.";
+        }
+        reply = [reply stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        SiriAIShowBottomBox(hostView, reply);
+        SiriAISpeakText(reply);
+    }];
+    [sActiveTask resume];
 }
-
-// -----------------------------------------------------------------------------
-// Siri Hooks (iOS 15.0 - 16.0 Compact & Classic Siri)
-// -----------------------------------------------------------------------------
-
-%group SiriAIHooks
 
 %hook AFUISiriCompactViewController
 
-- (void)viewDidAppear:(BOOL)animated {
+- (void)viewDidDisappear:(BOOL)animated {
     %orig;
-    gActiveSiriVC = self;
-}
-
-- (void)viewWillDisappear:(BOOL)animated {
-    %orig;
-    gActiveQueryId++;
-    removeSiriAIBottomBox();
-    if (gSynthesizer && gSynthesizer.isSpeaking) {
-        [gSynthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    SiriAIStopSpeech();
+    if (sActiveTask) {
+        [sActiveTask cancel];
+        sActiveTask = nil;
     }
+    SiriAIDismissOverlay(self.view ?: SiriAIGetKeyWindow());
 }
 
-- (void)siriSession:(id)session didRecognizeSpeechPhrases:(NSArray *)phrases correctionIdentifier:(id)identifier {
+- (void)userUtteranceDidFinish:(id)utterance {
     %orig;
-    NSString *text = extractTextFromSpeechPhrases(phrases);
-    if (text) dispatchAIQuery(text);
+    SiriAILoadPrefs();
+    if (!sEnabled) return;
+
+    NSString *text = nil;
+    if ([utterance respondsToSelector:@selector(bestTextInterpretation)]) {
+        text = [utterance performSelector:@selector(bestTextInterpretation)];
+    } else if ([utterance isKindOfClass:[NSString class]]) {
+        text = (NSString *)utterance;
+    }
+    if (text.length > 0) {
+        SiriAIQueryBackend(text, self.view ?: SiriAIGetKeyWindow());
+    }
 }
 
 %end
 
 %hook AFUISiriViewController
 
-- (void)viewDidAppear:(BOOL)animated {
+- (void)viewDidDisappear:(BOOL)animated {
     %orig;
-    gActiveSiriVC = self;
-}
-
-- (void)viewWillDisappear:(BOOL)animated {
-    %orig;
-    gActiveQueryId++;
-    removeSiriAIBottomBox();
-    if (gSynthesizer && gSynthesizer.isSpeaking) {
-        [gSynthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    SiriAIStopSpeech();
+    if (sActiveTask) {
+        [sActiveTask cancel];
+        sActiveTask = nil;
     }
-}
-
-- (void)siriSession:(id)session didRecognizeSpeechPhrases:(NSArray *)phrases correctionIdentifier:(id)identifier {
-    %orig;
-    NSString *text = extractTextFromSpeechPhrases(phrases);
-    if (text) dispatchAIQuery(text);
+    SiriAIDismissOverlay(self.view ?: SiriAIGetKeyWindow());
 }
 
 %end
 
-%hook AFUISiriSession
+%hook SiriUISnippetViewController
 
-- (void)speechRecognized:(id)speech {
+- (void)viewWillAppear:(BOOL)animated {
     %orig;
-    if ([speech respondsToSelector:@selector(phrases)]) {
-        NSArray *phrases = [speech valueForKey:@"phrases"];
-        NSString *text = extractTextFromSpeechPhrases(phrases);
-        if (text) dispatchAIQuery(text);
+    SiriAILoadPrefs();
+    if (sEnabled && self.view) {
+        self.view.hidden = YES;
+        self.view.alpha = 0.0;
     }
 }
 
 %end
 
-%hook AFRequestInfo
-
-- (void)setText:(NSString *)text {
-    %orig;
-    dispatchAIQuery(text);
+static void SiriAIPrefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo) {
+    SiriAILoadPrefs();
 }
-
-%end
-
-%hook SAUIUserUtteranceView
-
-- (void)setText:(NSString *)text {
-    %orig;
-    dispatchAIQuery(text);
-}
-
-%end
-
-%hook SAUIAssistantUtteranceView
-
-- (void)setText:(NSString *)text {
-    if (gEnabled && gAlwaysUseGemini) {
-        %orig(@"");
-        return;
-    }
-    %orig;
-}
-
-- (void)setSpeakableText:(NSString *)speakableText {
-    if (gEnabled && gAlwaysUseGemini) {
-        %orig(@"");
-        return;
-    }
-    %orig;
-}
-
-%end
-
-%hook SAUIAddViews
-
-- (void)setViews:(NSArray *)views {
-    if (gEnabled && gAlwaysUseGemini && [views isKindOfClass:[NSArray class]]) {
-        NSMutableArray *filtered = [NSMutableArray array];
-        for (id item in views) {
-            if ([item isKindOfClass:NSClassFromString(@"SAUIUserUtteranceView")]) {
-                if ([item respondsToSelector:@selector(text)]) {
-                    NSString *userText = [item valueForKey:@"text"];
-                    if ([userText isKindOfClass:[NSString class]] && userText.length > 0) {
-                        dispatchAIQuery(userText);
-                    }
-                }
-            } else if ([item isKindOfClass:NSClassFromString(@"SAUIAssistantUtteranceView")]) {
-                [item setValue:@"" forKey:@"text"];
-                [item setValue:@"" forKey:@"speakableText"];
-                [filtered addObject:item];
-            }
-        }
-        %orig(filtered);
-        return;
-    }
-    %orig;
-}
-
-%end
-
-%hook SiriSharedUICompactConversationView
-
-- (void)layoutSubviews {
-    %orig;
-    if (gEnabled && gAlwaysUseGemini) {
-        self.hidden = YES;
-    }
-}
-
-%end
-
-%hook SiriSharedUICompactAdditionalContentView
-
-- (void)layoutSubviews {
-    %orig;
-    if (gEnabled && gAlwaysUseGemini) {
-        self.hidden = YES;
-    }
-}
-
-%end
-
-%hook SiriSharedUICompactUserUtteranceView
-
-- (void)layoutSubviews {
-    %orig;
-    if (gEnabled && gAlwaysUseGemini) {
-        self.hidden = YES;
-    }
-}
-
-%end
-
-%hook SiriUIContentPlatterView
-
-- (void)layoutSubviews {
-    %orig;
-    if (gEnabled && gAlwaysUseGemini) {
-        self.hidden = YES;
-    }
-}
-
-%end
-
-%end
 
 %ctor {
-    loadPreferences();
-    CFNotificationCenterAddObserver(
-        CFNotificationCenterGetDarwinNotifyCenter(),
-        NULL,
-        prefsChangedCallback,
-        CFSTR(kPrefsChangedNotification),
-        NULL,
-        CFNotificationSuspensionBehaviorDeliverImmediately
-    );
-    %init(SiriAIHooks);
+    SiriAILoadPrefs();
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                    NULL,
+                                    SiriAIPrefsChangedCallback,
+                                    CFSTR("com.terenceethan33.siriai/prefsChanged"),
+                                    NULL,
+                                    CFNotificationSuspensionBehaviorDeliverImmediately);
 }
