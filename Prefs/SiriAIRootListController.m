@@ -9,6 +9,10 @@
 
 extern char **environ;
 
+@interface PSSpecifier (SiriAIPrivate)
+- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
+@end
+
 static NSString *const kPrefsDomain = @"com.terenceethan33.siriai";
 static NSString *const kModelsDir = @"/var/mobile/Library/Application Support/SiriAI/models";
 static NSString *const kLlamaServerBin = @"/usr/bin/siriai-llama-server";
@@ -160,8 +164,7 @@ static BOOL SiriAIIsA10(void) {
             [titles addObject:[NSString stringWithFormat:@"%@ [%@]%@", voiceName, v.language, qualityTag]];
         }
     }
-    voiceSpec.values = values;
-    voiceSpec.titleDictionary = [NSDictionary dictionaryWithObjects:titles forKeys:values];
+    [voiceSpec setValues:values titles:titles];
 }
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
@@ -210,13 +213,13 @@ static BOOL SiriAIIsA10(void) {
 
     for (NSString *specID in hideIDs) {
         PSSpecifier *spec = self.cachedSpecifiers[specID];
-        if (spec && [self containsSpecifier:spec]) {
+        if (spec && [_specifiers containsObject:spec]) {
             [toRemove addObject:spec];
         }
     }
     for (NSString *specID in showIDs) {
         PSSpecifier *spec = self.cachedSpecifiers[specID];
-        if (spec && ![self containsSpecifier:spec]) {
+        if (spec && ![_specifiers containsObject:spec]) {
             [toInsert addObject:spec];
         }
     }
