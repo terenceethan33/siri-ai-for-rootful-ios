@@ -1,10 +1,10 @@
 Package: com.terenceethan33.siriai
-Name: SiriAI
-Version: 2.0~beta3
+Name: SiriAI 
+Version: 2.0~beta4
 Architecture: iphoneos-arm
-Icon: https://raw.githubusercontent.com/terenceethan33/siri-ai-for-rootful-ios/main/Prefs/Resources/icon.png
-Description: Rootful tweak routing Siri to Gemini (with Thinking Level), ChatGPT (Paid, beta), and Local AI with llama.cpp (A11+, beta) on iOS 15.0.0 - 16.0.0, with fixed Siri/Enhanced voices.
+Description: Replace Siri responses with Gemini, ChatGPT (beta), or Local AI (A10+ beta) on rootful iOS 15.0–16.0.
 Maintainer: terenceethan33
 Author: terenceethan33
 Section: Tweaks
-Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<= 16.0)
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader, firmware (>= 15.0), firmware (<< 17.0)
+Depiction: https://github.com/terenceethan33/siri-ai-for-rootful-ios/releases
