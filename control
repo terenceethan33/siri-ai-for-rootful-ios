@@ -1,5 +1,5 @@
 Package: com.terenceethan33.siriai
-Name: SiriAI (2.0 beta 3)
+Name: SiriAI
 Version: 2.0~beta3
 Architecture: iphoneos-arm
 Icon: https://raw.githubusercontent.com/terenceethan33/siri-ai-for-rootful-ios/main/Prefs/Resources/icon.png
