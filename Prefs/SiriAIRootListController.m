@@ -5,6 +5,9 @@
 #import <sys/utsname.h>
 #import <spawn.h>
 
+#define kModelsDir @"/var/mobile/Library/Application Support/SiriAI/models"
+#define kLlamaServerBin "/usr/bin/siriai-llama-server"
+
 @interface PSSpecifier (SiriAI)
 - (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 - (id)propertyForKey:(NSString *)key;
@@ -17,6 +20,7 @@
 
 @implementation SiriAIRootListController {
     NSArray *_allSpecifiers;
+    NSString *_currentProvider;
 }
 
 - (NSString *)deviceHardwareModel {
@@ -32,6 +36,14 @@
         @"iPhone10,3", @"iPhone10,6",
         nil];
     return [a11Models containsObject:machine];
+}
+
+- (void)showAlert:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (NSArray *)buildAllSpecifiers {
@@ -70,8 +82,8 @@
     NSString *machine = [self deviceHardwareModel];
     BOOL a11 = [self isA11Hardware:machine];
     NSString *localFooter = a11
-        ? [NSString stringWithFormat:@"A11 Neural Engine detected (%@). Text-only Gemma GGUF models from Hugging Face (PocketPal AI compatible).", machine]
-        : [NSString stringWithFormat:@"Requires A11 iPhone (iPhone 8 / 8 Plus / X) for Neural Engine. Detected: %@ (A10 support coming soon).", machine];
+        ? [NSString stringWithFormat:@"A11 Neural Engine detected (%@). Place your .gguf file in:\n%@", machine, kModelsDir]
+        : [NSString stringWithFormat:@"Requires A11 iPhone (iPhone 8 / 8 Plus / X). Detected: %@ (A10 tuning in 2.0~beta4).", machine];
 
     for (PSSpecifier *spec in specs) {
         NSString *key = [spec propertyForKey:@"key"];
@@ -92,9 +104,12 @@
         _allSpecifiers = [self buildAllSpecifiers];
     }
     if (!_specifiers) {
-        NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
-        NSString *provider = [prefs stringForKey:@"provider"] ?: @"gemini";
-        BOOL isChatGPT = [provider isEqualToString:@"chatgpt"];
+        if (!_currentProvider) {
+            CFPreferencesAppSynchronize(CFSTR("com.terenceethan33.siriai"));
+            NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
+            _currentProvider = [prefs stringForKey:@"provider"] ?: @"gemini";
+        }
+        BOOL isChatGPT = [_currentProvider isEqualToString:@"chatgpt"];
 
         NSSet *geminiOnlyIds = [NSSet setWithObjects:@"GeminiAPIKey", @"GeminiModel", @"GeminiThinking", nil];
         NSSet *chatgptOnlyIds = [NSSet setWithObjects:@"OpenAIAPIKey", @"ChatGPTModel", nil];
@@ -122,11 +137,13 @@
     [super setPreferenceValue:value specifier:specifier];
     NSString *key = [specifier propertyForKey:@"key"];
     if ([key isEqualToString:@"provider"]) {
+        _currentProvider = [value isKindOfClass:[NSString class]] ? value : @"gemini";
         [self reloadSpecifiers];
     }
 }
 
 - (void)openHuggingFaceLocalModel {
+    CFPreferencesAppSynchronize(CFSTR("com.terenceethan33.siriai"));
     NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
     NSString *selected = [prefs stringForKey:@"localModel"] ?: @"gemma-3-1b-it-Q4_K_M.gguf";
 
@@ -141,6 +158,60 @@
     if (url) {
         [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
     }
+}
+
+- (void)startLlamaServer {
+    NSString *machine = [self deviceHardwareModel];
+    if (![self isA11Hardware:machine]) {
+        [self showAlert:@"Local AI (beta)"
+                message:[NSString stringWithFormat:@"Requires A11 iPhone (iPhone 8 / 8 Plus / X). Detected: %@.\n\nA10 tuning is coming in 2.0~beta4.", machine]];
+        return;
+    }
+
+    CFPreferencesAppSynchronize(CFSTR("com.terenceethan33.siriai"));
+    NSUserDefaults *prefs = [[NSUserDefaults alloc] initWithSuiteName:@"com.terenceethan33.siriai"];
+    NSString *modelFile = [prefs stringForKey:@"localModel"] ?: @"gemma-3-1b-it-Q4_K_M.gguf";
+    NSString *modelPath = [kModelsDir stringByAppendingPathComponent:modelFile];
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:kModelsDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    if (![fm fileExistsAtPath:modelPath]) {
+        [self showAlert:@"Model Not Found"
+                message:[NSString stringWithFormat:@"Download %@ from Hugging Face and place it in:\n%@", modelFile, kModelsDir]];
+        return;
+    }
+
+    if (![fm fileExistsAtPath:@kLlamaServerBin]) {
+        [self showAlert:@"Engine Missing"
+                message:@"siriai-llama-server was not found at /usr/bin/siriai-llama-server."];
+        return;
+    }
+
+    pid_t pid;
+    const char *args[] = {
+        kLlamaServerBin,
+        "-m", [modelPath UTF8String],
+        "--host", "127.0.0.1",
+        "--port", "8080",
+        "-c", "1024",
+        NULL
+    };
+    int status = posix_spawn(&pid, kLlamaServerBin, NULL, NULL, (char *const *)args, NULL);
+    if (status == 0) {
+        [self showAlert:@"llama.cpp Started"
+                message:[NSString stringWithFormat:@"Loading %@ on 127.0.0.1:8080.", modelFile]];
+    } else {
+        [self showAlert:@"Start Failed"
+                message:[NSString stringWithFormat:@"posix_spawn returned error code %d.", status]];
+    }
+}
+
+- (void)stopLlamaServer {
+    pid_t pid;
+    const char *args[] = {"killall", "-9", "siriai-llama-server", NULL};
+    posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, NULL);
+    [self showAlert:@"llama.cpp Stopped" message:@"Local AI server stopped and memory freed."];
 }
 
 - (void)respring {
