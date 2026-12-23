@@ -121,7 +121,7 @@ static BOOL SiriAIIsA10(void) {
     return [SiriAIDeviceMachine() hasPrefix:@"iPhone9,"];
 }
 
-@interface SiriAIRootListController : PSListController <NSURLSessionDownloadDelegate>
+@interface SiriAIRootListController : PSListController <NSURLSessionDownloadDelegate, AVSpeechSynthesizerDelegate>
 @property (nonatomic, strong) NSMutableDictionary<NSString *, PSSpecifier *> *cachedSpecifiers;
 @property (nonatomic, strong) NSURLSession *downloadSession;
 @property (nonatomic, strong) NSString *activeDownloadFilename;
@@ -400,7 +400,7 @@ static BOOL SiriAIIsA10(void) {
         NSString *pidStr = [NSString stringWithFormat:@"%d", pid];
         [pidStr writeToFile:kServerPIDFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
         [self showAlertWithTitle:@"Local Server Started"
-                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nWait 10–15s, then tap Open Offline SiriAI.", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
+                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nWait 15–30s, then tap Open Offline SiriAI.", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
     } else {
         [self showAlertWithTitle:@"Launch Failed" message:[NSString stringWithFormat:@"posix_spawn returned %d", status]];
     }
@@ -420,6 +420,14 @@ static BOOL SiriAIIsA10(void) {
     [self showAlertWithTitle:@"Local Server Stopped" message:@"siriai-llama-server has been stopped."];
 }
 
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+}
+
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didCancelSpeechUtterance:(AVSpeechUtterance *)utterance {
+    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+}
+
 - (void)speakOfflineReply:(NSString *)text {
     if (text.length == 0) return;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -429,6 +437,7 @@ static BOOL SiriAIIsA10(void) {
 
         if (!self.offlineSynthesizer) {
             self.offlineSynthesizer = [[AVSpeechSynthesizer alloc] init];
+            self.offlineSynthesizer.delegate = self;
         }
         if (self.offlineSynthesizer.isSpeaking) {
             [self.offlineSynthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
@@ -464,11 +473,11 @@ static BOOL SiriAIIsA10(void) {
     NSDictionary *body = @{
         @"model": [self selectedLocalModelKey],
         @"messages": @[
-            @{@"role": @"system", @"content": @"You are a concise assistant. Reply briefly in plain text."},
             @{@"role": @"user", @"content": trimmed}
         ],
         @"max_tokens": @180,
-        @"temperature": @0.7
+        @"temperature": @0.7,
+        @"stream": @NO
     };
 
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
@@ -489,20 +498,51 @@ static BOOL SiriAIIsA10(void) {
                     [self showAlertWithTitle:@"Local AI Error" message:[NSString stringWithFormat:@"%@\nMake sure you tapped Start Local Server first.", error.localizedDescription]];
                     return;
                 }
+
+                NSInteger statusCode = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+                NSString *rawText = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
                 NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+
                 NSString *reply = nil;
                 if ([json isKindOfClass:[NSDictionary class]]) {
                     NSArray *choices = json[@"choices"];
                     if ([choices isKindOfClass:[NSArray class]] && choices.count > 0) {
-                        id content = choices[0][@"message"][@"content"];
-                        if ([content isKindOfClass:[NSString class]]) reply = content;
+                        id msg = choices[0][@"message"];
+                        if ([msg isKindOfClass:[NSDictionary class]]) {
+                            id content = msg[@"content"];
+                            if ([content isKindOfClass:[NSString class]] && ((NSString *)content).length > 0) {
+                                reply = content;
+                            } else {
+                                id reasoning = msg[@"reasoning_content"];
+                                if ([reasoning isKindOfClass:[NSString class]] && ((NSString *)reasoning).length > 0) {
+                                    reply = reasoning;
+                                }
+                            }
+                        }
+                        if (reply.length == 0) {
+                            id altText = choices[0][@"text"];
+                            if ([altText isKindOfClass:[NSString class]] && ((NSString *)altText).length > 0) {
+                                reply = altText;
+                            }
+                        }
+                    }
+                    if (reply.length == 0 && [json[@"error"] isKindOfClass:[NSDictionary class]]) {
+                        id errMsg = json[@"error"][@"message"];
+                        if ([errMsg isKindOfClass:[NSString class]]) {
+                            reply = [NSString stringWithFormat:@"Server (HTTP %ld): %@", (long)statusCode, errMsg];
+                        }
                     }
                 }
+
                 if (reply.length == 0) {
-                    reply = @"No answer returned.";
+                    NSString *snippet = rawText.length > 220 ? [rawText substringToIndex:220] : rawText;
+                    reply = [NSString stringWithFormat:@"Empty reply (HTTP %ld): %@", (long)statusCode, snippet.length > 0 ? snippet : @"<empty body>"];
                 }
+
                 reply = [reply stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                [self speakOfflineReply:reply];
+                if (statusCode == 200) {
+                    [self speakOfflineReply:reply];
+                }
 
                 UIAlertController *resAlert = [UIAlertController alertControllerWithTitle:@"SiriAI (Offline)" message:reply preferredStyle:UIAlertControllerStyleAlert];
                 [resAlert addAction:[UIAlertAction actionWithTitle:@"Ask Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -562,10 +602,12 @@ static BOOL SiriAIIsA10(void) {
             [recAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
                 [self.audioRecorder stop];
                 self.audioRecorder = nil;
+                [session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
             }]];
             [recAlert addAction:[UIAlertAction actionWithTitle:@"Stop & Send" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
                 [self.audioRecorder stop];
                 self.audioRecorder = nil;
+                [session setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
                 [self transcribeAndSendVoiceAtPath:kVoiceWAVPath modelPath:whisperModelPath];
             }]];
             [self presentViewController:recAlert animated:YES completion:nil];
