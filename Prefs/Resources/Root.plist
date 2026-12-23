@@ -10,7 +10,7 @@
 			<key>label</key>
 			<string>SiriAI (2.0 beta 5)</string>
 			<key>footerText</key>
-			<string>Rootful iOS 15.0–16.x. Toggle enabled, choose your AI provider or Local AI (beta), then test Siri or Offline SiriAI below.</string>
+			<string>When offline (or on cellular with Allow Cellular Data turned off), SiriAI automatically switches to Local AI.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -26,15 +26,6 @@
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
-
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Local AI (beta) — A10+ Only</string>
-			<key>footerText</key>
-			<string>Runs text-only GGUF models locally via /usr/bin/siriai-llama-server. On iPhone 7 / 7 Plus (A10), low-RAM mode (-c 512 -t 2) is used automatically. Use Open Offline SiriAI to type or talk offline without Apple Siri.</string>
-		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
@@ -43,121 +34,23 @@
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
 			<key>key</key>
-			<string>useLocalAI</string>
-			<key>id</key>
-			<string>UseLocalAI</string>
+			<string>useClassicSiri</string>
 			<key>label</key>
-			<string>Use Local AI (beta)</string>
+			<string>Use Classic Siri</string>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
+			<string>PSSwitchCell</string>
 			<key>default</key>
-			<string>smollm2-135m-q4</string>
+			<true/>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
 			<key>key</key>
-			<string>localModel</string>
-			<key>id</key>
-			<string>LocalModel</string>
+			<string>allowCellular</string>
 			<key>label</key>
-			<string>Local Model Library</string>
-			<key>validValues</key>
-			<array>
-				<string>smollm2-135m-q4</string>
-				<string>smollm2-135m-q8</string>
-				<string>smollm2-360m-q2</string>
-				<string>gemma-3-270m-q2</string>
-				<string>gemma-3-270m-iq4xs</string>
-				<string>gemma-3-270m-q3</string>
-				<string>gemma-3-270m-q4</string>
-				<string>smollm2-360m-q4</string>
-				<string>gemma-3-270m-q8</string>
-				<string>qwen2.5-0.5b-q4</string>
-				<string>gemma-3-1b-q4</string>
-				<string>gemma-3-1b-q8</string>
-				<string>gemma-2-2b-iq3</string>
-				<string>gemma-2-2b-q4</string>
-				<string>gemma-2-2b-q5</string>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>SmolLM2 135M Q4_K_M (105 MB) — Ultra Light</string>
-				<string>SmolLM2 135M Q8_0 (145 MB) — Ultra Light</string>
-				<string>SmolLM2 360M Q2_K (~220 MB)</string>
-				<string>Gemma 3 270M Q2_K (237 MB)</string>
-				<string>Gemma 3 270M IQ4_XS (241 MB)</string>
-				<string>Gemma 3 270M Q3_K_M (242 MB)</string>
-				<string>Gemma 3 270M Q4_K_M (253 MB) — A10 Best</string>
-				<string>SmolLM2 360M Q4_K_M (271 MB)</string>
-				<string>Gemma 3 270M Q8_0 (292 MB)</string>
-				<string>Qwen2.5 0.5B Q4_K_M (491 MB)</string>
-				<string>Gemma 3 1B Q4_K_M (~800 MB)</string>
-				<string>Gemma 3 1B Q8_0 (1.07 GB)</string>
-				<string>Gemma 2 2B IQ3_M (1.39 GB)</string>
-				<string>Gemma 2 2B Q4_K_M (1.71 GB)</string>
-				<string>Gemma 2 2B Q5_K_M (1.92 GB)</string>
-			</array>
-			<key>PostNotification</key>
-			<string>com.terenceethan33.siriai/prefsChanged</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Download Selected Model</string>
-			<key>action</key>
-			<string>downloadSelectedLocalModel</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Download Offline Voice Model (32 MB)</string>
-			<key>action</key>
-			<string>downloadWhisperModel</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Start Local Server</string>
-			<key>action</key>
-			<string>startLocalServer</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Stop Local Server</string>
-			<key>action</key>
-			<string>stopLocalServer</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Open Offline SiriAI (Type or Mic)</string>
-			<key>action</key>
-			<string>openOfflineChat</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSEditTextCell</string>
-			<key>default</key>
-			<string>http://127.0.0.1:8080/v1/chat/completions</string>
-			<key>defaults</key>
-			<string>com.terenceethan33.siriai</string>
-			<key>key</key>
-			<string>localServerURL</string>
-			<key>label</key>
-			<string>Local URL</string>
-			<key>placeholder</key>
-			<string>http://127.0.0.1:8080/v1/chat/completions</string>
+			<string>Allow Cellular Data</string>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
@@ -166,9 +59,40 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
+			<string>Sections</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>label</key>
+			<string>Local AI (beta)</string>
+			<key>action</key>
+			<string>openLocalAISubpage</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>label</key>
+			<string>Voices</string>
+			<key>action</key>
+			<string>openVoicesSubpage</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Open SiriAI (Orb + Chat)</string>
+			<key>action</key>
+			<string>openOrbChat</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
 			<string>Enter API</string>
 			<key>footerText</key>
-			<string>Switch between Gemini and ChatGPT (beta). ChatGPT models are labeled (Paid) (beta) and require your own OpenAI API key.</string>
+			<string>Choose a provider for its API key. Tap Model Selection to pick versions for Gemini, ChatGPT (beta), or OpenRouter (beta).</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -185,16 +109,17 @@
 			<array>
 				<integer>0</integer>
 				<integer>1</integer>
+				<integer>2</integer>
 			</array>
 			<key>validTitles</key>
 			<array>
 				<string>Gemini</string>
 				<string>ChatGPT (beta)</string>
+				<string>OpenRouter (beta)</string>
 			</array>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSSecureEditTextCell</string>
@@ -208,50 +133,6 @@
 			<string>Gemini API Key</string>
 			<key>placeholder</key>
 			<string>AIza...</string>
-			<key>PostNotification</key>
-			<string>com.terenceethan33.siriai/prefsChanged</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>default</key>
-			<string>gemini-3.5-flash</string>
-			<key>defaults</key>
-			<string>com.terenceethan33.siriai</string>
-			<key>key</key>
-			<string>geminiModel</string>
-			<key>id</key>
-			<string>GeminiModel</string>
-			<key>label</key>
-			<string>Gemini Model</string>
-			<key>validValues</key>
-			<array>
-				<string>gemini-4-carbon</string>
-				<string>gemini-4-neon</string>
-				<string>gemini-4-hydrogen</string>
-				<string>gemini-3.8-flash</string>
-				<string>gemini-3.7-flash</string>
-				<string>gemini-3.6-flash</string>
-				<string>gemini-3.5-flash</string>
-				<string>gemini-3.5-flash-lite</string>
-				<string>gemini-3.1-pro</string>
-				<string>gemini-3.1-flash-lite</string>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>Gemini 4 Carbon</string>
-				<string>Gemini 4 Neon</string>
-				<string>Gemini 4 Hydrogen</string>
-				<string>Gemini 3.8 Flash</string>
-				<string>Gemini 3.7 Flash</string>
-				<string>Gemini 3.6 Flash</string>
-				<string>Gemini 3.5 Flash</string>
-				<string>Gemini 3.5 Flash Lite</string>
-				<string>Gemini 3.1 Pro (Preview)</string>
-				<string>Gemini 3.1 Flash Lite</string>
-			</array>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
@@ -287,7 +168,6 @@
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSSecureEditTextCell</string>
@@ -306,64 +186,27 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>default</key>
-			<string>gpt-4.1-mini</string>
+			<string>PSSecureEditTextCell</string>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
 			<key>key</key>
-			<string>chatgptModel</string>
+			<string>openrouterAPIKey</string>
 			<key>id</key>
-			<string>ChatGPTModel</string>
+			<string>OpenRouterAPIKey</string>
 			<key>label</key>
-			<string>ChatGPT Model</string>
-			<key>validValues</key>
-			<array>
-				<string>gpt-4.1-nano</string>
-				<string>gpt-4.1-mini</string>
-				<string>gpt-4.1</string>
-				<string>gpt-4o-mini</string>
-				<string>gpt-4o</string>
-			</array>
-			<key>validTitles</key>
-			<array>
-				<string>GPT-4.1 nano (Paid) (beta)</string>
-				<string>GPT-4.1 mini (Paid) (beta)</string>
-				<string>GPT-4.1 (Paid) (beta)</string>
-				<string>GPT-4o mini (Paid) (beta)</string>
-				<string>GPT-4o (Paid) (beta)</string>
-			</array>
+			<string>OpenRouter API Key</string>
+			<key>placeholder</key>
+			<string>sk-or-...</string>
 			<key>PostNotification</key>
 			<string>com.terenceethan33.siriai/prefsChanged</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
-			<string>PSGroupCell</string>
+			<string>PSLinkCell</string>
 			<key>label</key>
-			<string>Voice</string>
-			<key>footerText</key>
-			<string>Uses VoiceServices with Enhanced AVSpeechSynthesizer fallback to avoid robotic voice.</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>default</key>
-			<string>default</string>
-			<key>defaults</key>
-			<string>com.terenceethan33.siriai</string>
-			<key>key</key>
-			<string>selectedVoice</string>
-			<key>id</key>
-			<string>SelectedVoice</string>
-			<key>label</key>
-			<string>Response Voice</string>
-			<key>PostNotification</key>
-			<string>com.terenceethan33.siriai/prefsChanged</string>
+			<string>Model Selection</string>
+			<key>action</key>
+			<string>openModelSelectionSubpage</string>
 		</dict>
 
 		<dict>
