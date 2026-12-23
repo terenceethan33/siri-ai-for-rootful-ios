@@ -29,7 +29,7 @@ static const NSInteger kOverlayTag = 994422;
 static BOOL sEnabled = YES;
 static BOOL sUseLocalAI = NO;
 static NSString *sLocalServerURL = @"http://127.0.0.1:8080/v1/chat/completions";
-static NSString *sLocalModel = @"gemma-3-270m-q4";
+static NSString *sLocalModel = @"smollm2-135m-q4";
 static NSInteger sAPIProvider = 0; // 0 = Gemini, 1 = ChatGPT (beta)
 static NSString *sGeminiAPIKey = @"";
 static NSString *sGeminiModel = @"gemini-3.5-flash";
@@ -42,41 +42,47 @@ static AVSpeechSynthesizer *sAVSynthesizer = nil;
 static id sVSSynthesizer = nil;
 static NSURLSessionDataTask *sActiveTask = nil;
 
+static BOOL SiriAIPrefBool(CFStringRef key, BOOL fallback) {
+    id val = (__bridge_transfer id)CFPreferencesCopyAppValue(key, (__bridge CFStringRef)kPrefsDomain);
+    if ([val isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)val boolValue];
+    }
+    return fallback;
+}
+
+static NSInteger SiriAIPrefInt(CFStringRef key, NSInteger fallback) {
+    id val = (__bridge_transfer id)CFPreferencesCopyAppValue(key, (__bridge CFStringRef)kPrefsDomain);
+    if ([val isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)val integerValue];
+    }
+    return fallback;
+}
+
+static NSString *SiriAIPrefString(CFStringRef key, NSString *fallback) {
+    id val = (__bridge_transfer id)CFPreferencesCopyAppValue(key, (__bridge CFStringRef)kPrefsDomain);
+    if ([val isKindOfClass:[NSString class]] && ((NSString *)val).length > 0) {
+        return (NSString *)val;
+    }
+    return fallback;
+}
+
 static void SiriAILoadPrefs(void) {
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
-
-    CFPropertyListRef enabledRef = CFPreferencesCopyAppValue(CFSTR("enabled"), (__bridge CFStringRef)kPrefsDomain);
-    sEnabled = enabledRef ? [(__bridge_transfer NSNumber *)enabledRef boolValue] : YES;
-
-    CFPropertyListRef localRef = CFPreferencesCopyAppValue(CFSTR("useLocalAI"), (__bridge CFStringRef)kPrefsDomain);
-    sUseLocalAI = localRef ? [(__bridge_transfer NSNumber *)localRef boolValue] : NO;
-
-    NSString *localURL = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("localServerURL"), (__bridge CFStringRef)kPrefsDomain);
-    sLocalServerURL = localURL.length > 0 ? localURL : @"http://127.0.0.1:8080/v1/chat/completions";
-
-    NSString *localModel = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("localModel"), (__bridge CFStringRef)kPrefsDomain);
-    sLocalModel = localModel.length > 0 ? localModel : @"gemma-3-270m-q4";
-
-    CFPropertyListRef providerRef = CFPreferencesCopyAppValue(CFSTR("apiProvider"), (__bridge CFStringRef)kPrefsDomain);
-    sAPIProvider = providerRef ? [(__bridge_transfer NSNumber *)providerRef integerValue] : 0;
-
-    NSString *gKey = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("geminiAPIKey"), (__bridge CFStringRef)kPrefsDomain);
-    sGeminiAPIKey = gKey ?: @"";
-
-    NSString *gModel = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("geminiModel"), (__bridge CFStringRef)kPrefsDomain);
-    sGeminiModel = gModel.length > 0 ? gModel : @"gemini-3.5-flash";
-
-    NSString *gThink = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("geminiThinking"), (__bridge CFStringRef)kPrefsDomain);
-    sGeminiThinking = gThink.length > 0 ? gThink : @"LOW";
-
-    NSString *oKey = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("openaiAPIKey"), (__bridge CFStringRef)kPrefsDomain);
-    sOpenAIAPIKey = oKey ?: @"";
-
-    NSString *cModel = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("chatgptModel"), (__bridge CFStringRef)kPrefsDomain);
-    sChatGPTModel = cModel.length > 0 ? cModel : @"gpt-4.1-mini";
-
-    NSString *voice = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("selectedVoice"), (__bridge CFStringRef)kPrefsDomain);
-    sSelectedVoice = voice.length > 0 ? voice : @"default";
+    @try {
+        CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
+        sEnabled = SiriAIPrefBool(CFSTR("enabled"), YES);
+        sUseLocalAI = SiriAIPrefBool(CFSTR("useLocalAI"), NO);
+        sLocalServerURL = SiriAIPrefString(CFSTR("localServerURL"), @"http://127.0.0.1:8080/v1/chat/completions");
+        sLocalModel = SiriAIPrefString(CFSTR("localModel"), @"smollm2-135m-q4");
+        sAPIProvider = SiriAIPrefInt(CFSTR("apiProvider"), 0);
+        sGeminiAPIKey = SiriAIPrefString(CFSTR("geminiAPIKey"), @"");
+        sGeminiModel = SiriAIPrefString(CFSTR("geminiModel"), @"gemini-3.5-flash");
+        sGeminiThinking = SiriAIPrefString(CFSTR("geminiThinking"), @"LOW");
+        sOpenAIAPIKey = SiriAIPrefString(CFSTR("openaiAPIKey"), @"");
+        sChatGPTModel = SiriAIPrefString(CFSTR("chatgptModel"), @"gpt-4.1-mini");
+        sSelectedVoice = SiriAIPrefString(CFSTR("selectedVoice"), @"default");
+    } @catch (NSException *exception) {
+        sEnabled = NO;
+    }
 }
 
 static void SiriAIStopSpeech(void) {
@@ -288,7 +294,7 @@ static void SiriAIQueryBackend(NSString *prompt, UIView *hostView) {
         }
         usingOpenAIFormat = YES;
         body = @{
-            @"model": sLocalModel ?: @"gemma-3-270m-q4",
+            @"model": sLocalModel ?: @"smollm2-135m-q4",
             @"messages": @[
                 @{@"role": @"system", @"content": @"You are a concise voice assistant. Reply briefly in plain text."},
                 @{@"role": @"user", @"content": prompt}
@@ -378,9 +384,10 @@ static void SiriAIQueryBackend(NSString *prompt, UIView *hostView) {
         if (usingOpenAIFormat) {
             NSArray *choices = json[@"choices"];
             if ([choices isKindOfClass:[NSArray class]] && choices.count > 0) {
-                reply = choices[0][@"message"][@"content"];
+                id content = choices[0][@"message"][@"content"];
+                if ([content isKindOfClass:[NSString class]]) reply = content;
             }
-            if (!reply && json[@"error"][@"message"]) {
+            if (!reply && [json[@"error"][@"message"] isKindOfClass:[NSString class]]) {
                 reply = [NSString stringWithFormat:@"Error: %@", json[@"error"][@"message"]];
             }
         } else {
@@ -388,10 +395,11 @@ static void SiriAIQueryBackend(NSString *prompt, UIView *hostView) {
             if ([candidates isKindOfClass:[NSArray class]] && candidates.count > 0) {
                 NSArray *parts = candidates[0][@"content"][@"parts"];
                 if ([parts isKindOfClass:[NSArray class]] && parts.count > 0) {
-                    reply = parts[0][@"text"];
+                    id text = parts[0][@"text"];
+                    if ([text isKindOfClass:[NSString class]]) reply = text;
                 }
             }
-            if (!reply && json[@"error"][@"message"]) {
+            if (!reply && [json[@"error"][@"message"] isKindOfClass:[NSString class]]) {
                 reply = [NSString stringWithFormat:@"Gemini Error: %@", json[@"error"][@"message"]];
             }
         }
@@ -425,7 +433,8 @@ static void SiriAIQueryBackend(NSString *prompt, UIView *hostView) {
 
     NSString *text = nil;
     if ([utterance respondsToSelector:@selector(bestTextInterpretation)]) {
-        text = [utterance performSelector:@selector(bestTextInterpretation)];
+        id interp = [utterance performSelector:@selector(bestTextInterpretation)];
+        if ([interp isKindOfClass:[NSString class]]) text = interp;
     } else if ([utterance isKindOfClass:[NSString class]]) {
         text = (NSString *)utterance;
     }
@@ -468,11 +477,15 @@ static void SiriAIPrefsChangedCallback(CFNotificationCenterRef center, void *obs
 }
 
 %ctor {
-    SiriAILoadPrefs();
-    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                    NULL,
-                                    SiriAIPrefsChangedCallback,
-                                    CFSTR("com.terenceethan33.siriai/prefsChanged"),
-                                    NULL,
-                                    CFNotificationSuspensionBehaviorDeliverImmediately);
+    @try {
+        SiriAILoadPrefs();
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL,
+                                        SiriAIPrefsChangedCallback,
+                                        CFSTR("com.terenceethan33.siriai/prefsChanged"),
+                                        NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+    } @catch (NSException *exception) {
+        sEnabled = NO;
+    }
 }
