@@ -8,9 +8,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>SiriAI (2.0 beta 4)</string>
+			<string>SiriAI (2.0 beta 5)</string>
 			<key>footerText</key>
-			<string>Rootful iOS 15.0–16.0. Toggle enabled, choose your AI provider or Local AI (beta), then test Siri.</string>
+			<string>Rootful iOS 15.0–16.x. Toggle enabled, choose your AI provider or Local AI (beta), then test Siri or Offline SiriAI below.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -33,7 +33,7 @@
 			<key>label</key>
 			<string>Local AI (beta) — A10+ Only</string>
 			<key>footerText</key>
-			<string>Runs text-only GGUF models locally via /usr/bin/siriai-llama-server. On iPhone 7 / 7 Plus (A10), low-RAM mode (-c 512 -t 2) is used automatically. Start with SmolLM2 135M (105 MB) or Gemma 3 270M Q4_K_M (253 MB).</string>
+			<string>Runs text-only GGUF models locally via /usr/bin/siriai-llama-server. On iPhone 7 / 7 Plus (A10), low-RAM mode (-c 512 -t 2) is used automatically. Use Open Offline SiriAI to type or talk offline without Apple Siri.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -57,7 +57,7 @@
 			<key>detail</key>
 			<string>PSListItemsController</string>
 			<key>default</key>
-			<string>gemma-3-270m-q4</string>
+			<string>smollm2-135m-q4</string>
 			<key>defaults</key>
 			<string>com.terenceethan33.siriai</string>
 			<key>key</key>
@@ -117,6 +117,14 @@
 			<key>cell</key>
 			<string>PSButtonCell</string>
 			<key>label</key>
+			<string>Download Offline Voice Model (32 MB)</string>
+			<key>action</key>
+			<string>downloadWhisperModel</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
 			<string>Start Local Server</string>
 			<key>action</key>
 			<string>startLocalServer</string>
@@ -128,6 +136,14 @@
 			<string>Stop Local Server</string>
 			<key>action</key>
 			<string>stopLocalServer</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>label</key>
+			<string>Open Offline SiriAI (Type or Mic)</string>
+			<key>action</key>
+			<string>openOfflineChat</string>
 		</dict>
 		<dict>
 			<key>cell</key>
