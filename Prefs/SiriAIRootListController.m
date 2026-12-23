@@ -4,8 +4,10 @@
 #import <UIKit/UIKit.h>
 #import <spawn.h>
 #import <sys/sysctl.h>
+#import <sys/wait.h>
 #import <signal.h>
 #import <unistd.h>
+#import <fcntl.h>
 
 extern char **environ;
 
@@ -16,7 +18,11 @@ extern char **environ;
 static NSString *const kPrefsDomain = @"com.terenceethan33.siriai";
 static NSString *const kModelsDir = @"/var/mobile/Library/Application Support/SiriAI/models";
 static NSString *const kLlamaServerBin = @"/usr/bin/siriai-llama-server";
+static NSString *const kWhisperBin = @"/usr/bin/siriai-whisper-cli";
+static NSString *const kWhisperModelFile = @"ggml-tiny.en-q5_1.bin";
+static NSString *const kWhisperModelURL = @"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin";
 static NSString *const kServerPIDFile = @"/tmp/siriai-llama-server.pid";
+static NSString *const kVoiceWAVPath = @"/tmp/siriai-voice.wav";
 
 static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *SiriAILocalModelMap(void) {
     return @{
@@ -106,14 +112,13 @@ static int SiriAIIPhoneMajor(void) {
 static BOOL SiriAIIsA10OrNewer(void) {
     NSString *machine = SiriAIDeviceMachine();
     if ([machine hasPrefix:@"iPhone"]) {
-        return SiriAIIPhoneMajor() >= 9; // iPhone9,x (A10) and newer
+        return SiriAIIPhoneMajor() >= 9;
     }
     return YES;
 }
 
 static BOOL SiriAIIsA10(void) {
-    NSString *machine = SiriAIDeviceMachine();
-    return [machine hasPrefix:@"iPhone9,"];
+    return [SiriAIDeviceMachine() hasPrefix:@"iPhone9,"];
 }
 
 @interface SiriAIRootListController : PSListController <NSURLSessionDownloadDelegate>
@@ -121,6 +126,8 @@ static BOOL SiriAIIsA10(void) {
 @property (nonatomic, strong) NSURLSession *downloadSession;
 @property (nonatomic, strong) NSString *activeDownloadFilename;
 @property (nonatomic, strong) UIAlertController *progressAlert;
+@property (nonatomic, strong) AVAudioRecorder *audioRecorder;
+@property (nonatomic, strong) AVSpeechSynthesizer *offlineSynthesizer;
 @end
 
 @implementation SiriAIRootListController
@@ -160,7 +167,7 @@ static BOOL SiriAIIsA10(void) {
         if ([v.language hasPrefix:@"en"] && v.identifier.length > 0) {
             [values addObject:v.identifier];
             NSString *qualityTag = (v.quality == AVSpeechSynthesisVoiceQualityEnhanced) ? @" (Enhanced)" : @"";
-            NSString *voiceName = v.name ?: v.identifier;
+            NSString *voiceName = [invalid URL] ?: v.identifier;
             [titles addObject:[NSString stringWithFormat:@"%@ [%@]%@", voiceName, v.language, qualityTag]];
         }
     }
@@ -169,7 +176,9 @@ static BOOL SiriAIIsA10(void) {
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
-    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)[specifier propertyForKey:@"key"],
+    NSString *key = [specifier propertyForKey:@"key"];
+    if (key.length == 0) return [specifier propertyForKey:@"default"];
+    CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
                                                         (__bridge CFStringRef)kPrefsDomain);
     if (value) {
         return (__bridge_transfer id)value;
@@ -195,9 +204,9 @@ static BOOL SiriAIIsA10(void) {
 
 - (void)updateDynamicVisibilityAnimated:(BOOL)animated {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
-    NSNumber *providerNum = (__bridge_transfer NSNumber *)CFPreferencesCopyAppValue(CFSTR("apiProvider"),
-                                                                                    (__bridge CFStringRef)kPrefsDomain);
-    NSInteger provider = providerNum ? providerNum.integerValue : 0;
+    id rawProvider = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("apiProvider"),
+                                                                     (__bridge CFStringRef)kPrefsDomain);
+    NSInteger provider = [rawProvider isKindOfClass:[NSNumber class]] ? [(NSNumber *)rawProvider integerValue] : 0;
 
     NSArray<NSString *> *geminiIDs = @[@"GeminiAPIKey", @"GeminiModel", @"GeminiThinking"];
     NSArray<NSString *> *chatgptIDs = @[@"OpenAIAPIKey", @"ChatGPTModel"];
@@ -244,26 +253,25 @@ static BOOL SiriAIIsA10(void) {
 
 - (NSString *)selectedLocalModelKey {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
-    NSString *key = (__bridge_transfer NSString *)CFPreferencesCopyAppValue(CFSTR("localModel"),
-                                                                            (__bridge CFStringRef)kPrefsDomain);
-    return key.length > 0 ? key : @"gemma-3-270m-q4";
+    id raw = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("localModel"),
+                                                             (__bridge CFStringRef)kPrefsDomain);
+    if ([raw isKindOfClass:[NSString class]] && ((NSString *)raw).length > 0) {
+        return (NSString *)raw;
+    }
+    return @"smollm2-135m-q4";
 }
 
-- (void)downloadSelectedLocalModel {
-    if (!SiriAIIsA10OrNewer()) {
-        [self showAlertWithTitle:@"Not Supported" message:@"Local AI requires an A10 device (iPhone 7) or newer."];
-        return;
+- (NSString *)localServerURLString {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kPrefsDomain);
+    id raw = (__bridge_transfer id)CFPreferencesCopyAppValue(CFSTR("localServerURL"),
+                                                             (__bridge CFStringRef)kPrefsDomain);
+    if ([raw isKindOfClass:[NSString class]] && ((NSString *)raw).length > 0) {
+        return (NSString *)raw;
     }
+    return @"http://127.0.0.1:8080/v1/chat/completions";
+}
 
-    NSString *key = [self selectedLocalModelKey];
-    NSDictionary *info = SiriAILocalModelMap()[key];
-    if (!info) {
-        [self showAlertWithTitle:@"Model Error" message:@"Selected model was not found in the library."];
-        return;
-    }
-
-    NSString *filename = info[@"filename"];
-    NSString *urlString = info[@"url"];
+- (void)startDownloadFromURL:(NSString *)urlString filename:(NSString *)filename {
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm createDirectoryAtPath:kModelsDir withIntermediateDirectories:YES attributes:nil error:nil];
     NSString *destPath = [kModelsDir stringByAppendingPathComponent:filename];
@@ -279,7 +287,7 @@ static BOOL SiriAIIsA10(void) {
     NSURL *url = [NSURL URLWithString:urlString];
     NSURLSessionDownloadTask *task = [self.downloadSession downloadTaskWithURL:url];
 
-    self.progressAlert = [UIAlertController alertControllerWithTitle:@"Downloading Model"
+    self.progressAlert = [UIAlertController alertControllerWithTitle:@"Downloading"
                                                              message:[NSString stringWithFormat:@"%@\n0%%", filename]
                                                       preferredStyle:UIAlertControllerStyleAlert];
     [self.progressAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
@@ -287,6 +295,30 @@ static BOOL SiriAIIsA10(void) {
     }]];
     [self presentViewController:self.progressAlert animated:YES completion:nil];
     [task resume];
+}
+
+- (void)downloadSelectedLocalModel {
+    if (!SiriAIIsA10OrNewer()) {
+        [self showAlertWithTitle:@"Not Supported" message:@"Local AI requires an A10 device (iPhone 7) or newer."];
+        return;
+    }
+
+    NSString *key = [self selectedLocalModelKey];
+    NSDictionary *info = SiriAILocalModelMap()[key];
+    if (!info) {
+        [self showAlertWithTitle:@"Model Error" message:@"Selected model was not found in the library."];
+        return;
+    }
+
+    [self startDownloadFromURL:info[@"url"] filename:info[@"filename"]];
+}
+
+- (void)downloadWhisperModel {
+    if (!SiriAIIsA10OrNewer()) {
+        [self showAlertWithTitle:@"Not Supported" message:@"Offline voice requires an A10 device (iPhone 7) or newer."];
+        return;
+    }
+    [self startDownloadFromURL:kWhisperModelURL filename:kWhisperModelFile];
 }
 
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)totalBytesWritten totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
@@ -309,7 +341,7 @@ static BOOL SiriAIIsA10(void) {
             if (err) {
                 [self showAlertWithTitle:@"Save Failed" message:err.localizedDescription];
             } else {
-                [self showAlertWithTitle:@"Download Complete" message:[NSString stringWithFormat:@"Saved %@.\nTap Start Local Server to run it.", self.activeDownloadFilename]];
+                [self showAlertWithTitle:@"Download Complete" message:[NSString stringWithFormat:@"Saved %@.", self.activeDownloadFilename]];
             }
         }];
     }
@@ -342,7 +374,7 @@ static BOOL SiriAIIsA10(void) {
     NSDictionary *info = SiriAILocalModelMap()[key];
     NSString *modelPath = [kModelsDir stringByAppendingPathComponent:info[@"filename"] ?: @""];
     if (![fm fileExistsAtPath:modelPath]) {
-        [self showAlertWithTitle:@"Model Not Found" message:@"Tap Download Selected Model first (or copy your .gguf file into /var/mobile/Library/Application Support/SiriAI/models/)."];
+        [self showAlertWithTitle:@"Model Not Found" message:@"Tap Download Selected Model first."];
         return;
     }
 
@@ -368,7 +400,7 @@ static BOOL SiriAIIsA10(void) {
         NSString *pidStr = [NSString stringWithFormat:@"%d", pid];
         [pidStr writeToFile:kServerPIDFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
         [self showAlertWithTitle:@"Local Server Started"
-                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nURL: http://127.0.0.1:8080", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
+                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nURL: [invalid URL] 10–15s, then tap Open Offline SiriAI.", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
     } else {
         [self showAlertWithTitle:@"Launch Failed" message:[NSString stringWithFormat:@"posix_spawn returned %d", status]];
     }
@@ -388,10 +420,245 @@ static BOOL SiriAIIsA10(void) {
     [self showAlertWithTitle:@"Local Server Stopped" message:@"siriai-llama-server has been stopped."];
 }
 
+- (void)speakOfflineReply:(NSString *)text {
+    if (text.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        [session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionDuckOthers error:nil];
+        [session setActive:YES error:nil];
+
+        if (!self.offlineSynthesizer) {
+            self.offlineSynthesizer = [[AVSpeechSynthesizer alloc] init];
+        }
+        if (self.offlineSynthesizer.isSpeaking) {
+            [self.offlineSynthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+        }
+        AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:text];
+        u.rate = 0.50f;
+        for (AVSpeechSynthesisVoice *v in [AVSpeechSynthesisVoice speechVoices]) {
+            if ([v.language hasPrefix:@"en"] && v.quality == AVSpeechSynthesisVoiceQualityEnhanced) {
+                u.voice = v;
+                break;
+            }
+        }
+        if (!u.voice) {
+            u.voice = [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
+        }
+        [self.offlineSynthesizer speakUtterance:u];
+    });
+}
+
+- (void)sendOfflinePrompt:(NSString *)prompt {
+    NSString *trimmed = [prompt stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) return;
+
+    NSURL *url = [NSURL URLWithString:[self localServerURLString]];
+    if (!url) {
+        [self showAlertWithTitle:@"Invalid URL" message:@"Check Local URL in SiriAI Settings."];
+        return;
+    }
+
+    UIAlertController *thinking = [UIAlertController alertControllerWithTitle:@"Local AI" message:@"Generating offline reply..." preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:thinking animated:YES completion:nil];
+
+    NSDictionary *body = @{
+        @"model": [self selectedLocalModelKey],
+        @"messages": @[
+            @{@"role": @"system", @"content": @"You are a concise assistant. Reply briefly in plain text."},
+            @{@"role": @"user", @"content": trimmed}
+        ],
+        @"max_tokens": @180,
+        @"temperature": @0.7
+    };
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 90.0;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 90.0;
+    cfg.timeoutIntervalForResource = 90.0;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
+
+    [[session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [thinking dismissViewControllerAnimated:YES completion:^{
+                if (error) {
+                    [self showAlertWithTitle:@"Local AI Error" message:[NSString stringWithFormat:@"%@\nMake sure you tapped Start Local Server first.", error.localizedDescription]];
+                    return;
+                }
+                NSDictionary *json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                NSString *reply = nil;
+                if ([json isKindOfClass:[NSDictionary class]]) {
+                    NSArray *choices = json[@"choices"];
+                    if ([choices isKindOfClass:[NSArray class]] && choices.count > 0) {
+                        id content = choices[0][@"message"][@"content"];
+                        if ([content isKindOfClass:[NSString class]]) reply = content;
+                    }
+                }
+                if (reply.length == 0) {
+                    reply = @"No answer returned.";
+                }
+                reply = [reply stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                [self speakOfflineReply:reply];
+
+                UIAlertController *resAlert = [UIAlertController alertControllerWithTitle:@"SiriAI (Offline)" message:reply preferredStyle:UIAlertControllerStyleAlert];
+                [resAlert addAction:[UIAlertAction actionWithTitle:@"Ask Again" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [self openOfflineChat];
+                }]];
+                [resAlert addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+                [self presentViewController:resAlert animated:YES completion:nil];
+            }];
+        });
+    }] resume];
+}
+
+- (void)startOfflineVoiceCapture {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *whisperModelPath = [kModelsDir stringByAppendingPathComponent:kWhisperModelFile];
+
+    if (![fm isExecutableFileAtPath:kWhisperBin]) {
+        [self showAlertWithTitle:@"Offline Voice Binary Missing"
+                         message:@"/usr/bin/siriai-whisper-cli is not installed yet. Add the whisper.cpp build step to build.yml, or use Type Offline instead."];
+        return;
+    }
+    if (![fm fileExistsAtPath:whisperModelPath]) {
+        [self showAlertWithTitle:@"Voice Model Missing"
+                         message:@"Tap Download Offline Voice Model (32 MB) first."];
+        return;
+    }
+
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session requestRecordPermission:^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!granted) {
+                [self showAlertWithTitle:@"Microphone Denied" message:@"Allow Microphone access for Settings in iOS Privacy settings."];
+                return;
+            }
+            [session setCategory:AVAudioSessionCategoryPlayAndRecord error:nil];
+            [session setActive:YES error:nil];
+
+            NSDictionary *settings = @{
+                AVFormatIDKey: @(kAudioFormatLinearPCM),
+                AVSampleRateKey: @16000.0,
+                AVNumberOfChannelsKey: @1,
+                AVLinearPCMBitDepthKey: @16,
+                AVLinearPCMIsFloatKey: @NO,
+                AVLinearPCMIsBigEndianKey: @NO
+            };
+            [fm removeItemAtPath:kVoiceWAVPath error:nil];
+            NSError *err = nil;
+            self.audioRecorder = [[AVAudioRecorder alloc] initWithURL:[NSURL fileURLWithPath:kVoiceWAVPath] settings:settings error:&err];
+            if (err || ![self.audioRecorder record]) {
+                [self showAlertWithTitle:@"Recording Failed" message:err.localizedDescription ?: @"Could not start microphone."];
+                return;
+            }
+
+            UIAlertController *recAlert = [UIAlertController alertControllerWithTitle:@"Listening Offline..."
+                                                                              message:@"Speak now, then tap Stop & Send."
+                                                                       preferredStyle:UIAlertControllerStyleAlert];
+            [recAlert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+                [self.audioRecorder stop];
+                self.audioRecorder = nil;
+            }]];
+            [recAlert addAction:[UIAlertAction actionWithTitle:@"Stop & Send" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                [self.audioRecorder stop];
+                self.audioRecorder = nil;
+                [self transcribeAndSendVoiceAtPath:kVoiceWAVPath modelPath:whisperModelPath];
+            }]];
+            [self presentViewController:recAlert animated:YES completion:nil];
+        });
+    }];
+}
+
+- (void)transcribeAndSendVoiceAtPath:(NSString *)wavPath modelPath:(NSString *)modelPath {
+    UIAlertController *busy = [UIAlertController alertControllerWithTitle:@"Transcribing Offline..." message:@"Running whisper.cpp on device..." preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:busy animated:YES completion:nil];
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        int pipefd[2];
+        NSString *transcript = @"";
+        if (pipe(pipefd) == 0) {
+            posix_spawn_file_actions_t actions;
+            posix_spawn_file_actions_init(&actions);
+            posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+            posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+            posix_spawn_file_actions_addclose(&actions, pipefd[1]);
+
+            const char *threads = SiriAIIsA10() ? "2" : "4";
+            const char *args[] = {
+                kWhisperBin.UTF8String,
+                "-m", modelPath.UTF8String,
+                "-f", wavPath.UTF8String,
+                "-t", threads,
+                "-nt",
+                "--no-prints",
+                NULL
+            };
+            pid_t pid = 0;
+            if (posix_spawn(&pid, kWhisperBin.UTF8String, &actions, NULL, (char *const *)args, environ) == 0) {
+                close(pipefd[1]);
+                NSMutableData *outData = [NSMutableData data];
+                char buf[1024];
+                ssize_t n;
+                while ((n = read(pipefd[0], buf, sizeof(buf))) > 0) {
+                    [outData appendBytes:buf length:(NSUInteger)n];
+                }
+                close(pipefd[0]);
+                int status = 0;
+                waitpid(pid, &status, 0);
+                transcript = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding] ?: @"";
+            } else {
+                close(pipefd[0]);
+                close(pipefd[1]);
+            }
+            posix_spawn_file_actions_destroy(&actions);
+        }
+
+        transcript = [transcript stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [busy dismissViewControllerAnimated:YES completion:^{
+                if (transcript.length == 0) {
+                    [self showAlertWithTitle:@"No Speech Detected" message:@"Try speaking closer to the mic or type your question."];
+                } else {
+                    [self sendOfflinePrompt:transcript];
+                }
+            }];
+        });
+    });
+}
+
+- (void)openOfflineChat {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Offline SiriAI (No Siri)"
+                                                                   message:@"Bypasses Apple Siri completely. Works with Wi-Fi off."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"Type a message...";
+        tf.returnKeyType = UIReturnKeySend;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Send Text" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *text = alert.textFields.firstObject.text ?: @"";
+        [self sendOfflinePrompt:text];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Talk Offline (Mic)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self startOfflineVoiceCapture];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)respringDevice {
+    [self stopLocalServerSilently];
     pid_t pid;
-    const char *args[] = {"killall", "-9", "backboardd", NULL};
-    posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, environ);
+    if ([[NSFileManager defaultManager] isExecutableFileAtPath:@"/usr/bin/sbreload"]) {
+        const char *args[] = {"sbreload", NULL};
+        posix_spawn(&pid, "/usr/bin/sbreload", NULL, NULL, (char *const *)args, environ);
+    } else {
+        const char *args[] = {"killall", "-9", "SpringBoard", NULL};
+        posix_spawn(&pid, "/usr/bin/killall", NULL, NULL, (char *const *)args, environ);
+    }
 }
 
 @end
