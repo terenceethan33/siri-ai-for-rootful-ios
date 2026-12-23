@@ -167,7 +167,7 @@ static BOOL SiriAIIsA10(void) {
         if ([v.language hasPrefix:@"en"] && v.identifier.length > 0) {
             [values addObject:v.identifier];
             NSString *qualityTag = (v.quality == AVSpeechSynthesisVoiceQualityEnhanced) ? @" (Enhanced)" : @"";
-            NSString *voiceName = [invalid URL] ?: v.identifier;
+            NSString *voiceName = v.name ?: v.identifier;
             [titles addObject:[NSString stringWithFormat:@"%@ [%@]%@", voiceName, v.language, qualityTag]];
         }
     }
@@ -400,7 +400,7 @@ static BOOL SiriAIIsA10(void) {
         NSString *pidStr = [NSString stringWithFormat:@"%d", pid];
         [pidStr writeToFile:kServerPIDFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
         [self showAlertWithTitle:@"Local Server Started"
-                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nURL: [invalid URL] 10–15s, then tap Open Offline SiriAI.", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
+                         message:[NSString stringWithFormat:@"Model: %@\nMode: %@\nWait 10–15s, then tap Open Offline SiriAI.", info[@"filename"], isA10 ? @"A10 Low-RAM (-c 512 -t 2)" : @"Standard (-c 1024 -t 4)"]];
     } else {
         [self showAlertWithTitle:@"Launch Failed" message:[NSString stringWithFormat:@"posix_spawn returned %d", status]];
     }
@@ -521,7 +521,7 @@ static BOOL SiriAIIsA10(void) {
 
     if (![fm isExecutableFileAtPath:kWhisperBin]) {
         [self showAlertWithTitle:@"Offline Voice Binary Missing"
-                         message:@"/usr/bin/siriai-whisper-cli is not installed yet. Add the whisper.cpp build step to build.yml, or use Type Offline instead."];
+                         message:@"/usr/bin/siriai-whisper-cli is not installed yet. Use Send Text offline for now."];
         return;
     }
     if (![fm fileExistsAtPath:whisperModelPath]) {
