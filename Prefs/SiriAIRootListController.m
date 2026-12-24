@@ -140,7 +140,7 @@ static void SiriAIStopServerSilently(void) {
     [[NSFileManager defaultManager] removeItemAtPath:kServerPIDFile error:nil];
 }
 
-// MARK: - Subpage: Model Version Picker
+// MARK: - Subpage: Model Version Picker (Static)
 @interface SiriAIVersionPickerController : PSListController
 @property (nonatomic, copy) NSString *pageTitle;
 @property (nonatomic, copy) NSString *prefKey;
@@ -198,6 +198,122 @@ static void SiriAIStopServerSilently(void) {
 
 @end
 
+// MARK: - Subpage: OpenRouter ALL Models (Live Fetch + Fallback)
+@interface SiriAIOpenRouterAllModelsController : PSListController
+@property (nonatomic, strong) NSArray<NSString *> *modelValues;
+@property (nonatomic, strong) NSArray<NSString *> *modelTitles;
+@property (nonatomic, assign) BOOL loadedLive;
+@end
+
+@implementation SiriAIOpenRouterAllModelsController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"OpenRouter Models";
+    [self fetchAllOpenRouterModels];
+}
+
+- (void)loadFallbackList {
+    self.modelValues = @[@"openai/gpt-4o-mini", @"openai/gpt-4.1-mini", @"anthropic/claude-3.5-haiku", @"google/gemini-3.6-flash", @"meta-llama/llama-3.3-70b-instruct:free", @"deepseek/deepseek-chat", @"mistralai/mistral-small-3.1-24b-instruct:free"];
+    self.modelTitles = @[@"GPT-4o mini", @"GPT-4.1 mini", @"Claude 3.5 Haiku", @"Gemini 3.6 Flash", @"Llama 3.3 70B (Free)", @"DeepSeek Chat", @"Mistral Small 3.1 (Free)"];
+}
+
+- (void)fetchAllOpenRouterModels {
+    NSURL *url = [NSURL URLWithString:@"https://openrouter.ai/api/v1/models"];
+    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (error || !data) return;
+        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![json isKindOfClass:[NSDictionary class]]) return;
+        NSArray *arr = json[@"data"];
+        if (![arr isKindOfClass:[NSArray class]] || arr.count == 0) return;
+
+        NSMutableArray *vals = [NSMutableArray array];
+        NSMutableArray *titles = [NSMutableArray array];
+        for (id item in arr) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            NSString *mid = item[@"id"];
+            NSString *name = item[@"name"] ?: mid;
+            if (![mid isKindOfClass:[NSString class]] || mid.length == 0) continue;
+
+            BOOL isFree = [mid hasSuffix:@":free"];
+            NSDictionary *pricing = item[@"pricing"];
+            if ([pricing isKindOfClass:[NSDictionary class]]) {
+                id p = pricing[@"prompt"];
+                id c = pricing[@"completion"];
+                if (([p isKindOfClass:[NSString class]] && [p doubleValue] == 0.0) &&
+                    ([c isKindOfClass:[NSString class]] && [c doubleValue] == 0.0)) {
+                    isFree = YES;
+                }
+            }
+            NSString *display = isFree && ![name containsString:@"(Free)"] && ![name containsString:@"(free)"]
+                ? [NSString stringWithFormat:@"%@ (Free)", name]
+                : name;
+            [vals addObject:mid];
+            [titles addObject:display];
+        }
+
+        if (vals.count > 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.modelValues = vals;
+                self.modelTitles = titles;
+                self.loadedLive = YES;
+                _specifiers = nil;
+                [self reloadSpecifiers];
+            });
+        }
+    }] resume];
+}
+
+- (NSArray *)specifiers {
+    if (!_specifiers) {
+        if (!self.modelValues) [self loadFallbackList];
+        NSMutableArray *list = [NSMutableArray array];
+        NSString *hdr = self.loadedLive
+            ? [NSString stringWithFormat:@"All OpenRouter Models (%lu)", (unsigned long)self.modelValues.count]
+            : @"OpenRouter Models (Loading all...)";
+        [list addObject:[PSSpecifier groupSpecifierWithName:hdr]];
+
+        NSString *current = SiriAIPrefString(@"openrouterModel", @"openai/gpt-4o-mini");
+        for (NSUInteger i = 0; i < self.modelValues.count; i++) {
+            PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:self.modelTitles[i]
+                                                               target:self
+                                                                  set:NULL
+                                                                  get:NULL
+                                                               detail:Nil
+                                                                 cell:PSStaticTextCell
+                                                                 edit:Nil];
+            [spec setProperty:self.modelValues[i] forKey:@"modelValue"];
+            [spec setProperty:([self.modelValues[i] isEqualToString:current] ? @(UITableViewCellAccessoryCheckmark) : @(UITableViewCellAccessoryNone)) forKey:@"accessory"];
+            [list addObject:spec];
+        }
+        _specifiers = list;
+    }
+    return _specifiers;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSString *val = [spec propertyForKey:@"modelValue"];
+    if (val.length > 0) {
+        SiriAISetPref(@"openrouterModel", val);
+        [self reloadSpecifiers];
+    }
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [super tableView:tableView cellForRowAtIndexPath:indexPath];
+    PSSpecifier *spec = [self specifierAtIndexPath:indexPath];
+    NSString *val = [spec propertyForKey:@"modelValue"];
+    if (val.length > 0) {
+        NSString *current = SiriAIPrefString(@"openrouterModel", @"openai/gpt-4o-mini");
+        cell.accessoryType = [val isEqualToString:current] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    }
+    return cell;
+}
+
+@end
+
 // MARK: - Subpage: Model Selection (All Providers)
 @interface SiriAIModelSelectionController : PSListController
 @end
@@ -248,18 +364,12 @@ static void SiriAIStopServerSilently(void) {
 }
 
 - (void)openOpenRouterModels {
-    SiriAIVersionPickerController *vc = [[SiriAIVersionPickerController alloc] init];
-    vc.pageTitle = @"OpenRouter Models";
-    vc.prefKey = @"openrouterModel";
-    vc.defaultVal = @"openai/gpt-4o-mini";
-    vc.modelValues = @[@"openai/gpt-4o-mini", @"anthropic/claude-3.5-haiku", @"meta-llama/llama-3.3-70b-instruct:free", @"deepseek/deepseek-chat", @"google/gemini-2.0-flash-001", @"mistralai/mistral-small-3.1-24b-instruct:free"];
-    vc.modelTitles = @[@"GPT-4o mini (OpenRouter)", @"Claude 3.5 Haiku (OpenRouter)", @"Llama 3.3 70B (Free)", @"DeepSeek Chat (OpenRouter)", @"Gemini 2.0 Flash (OpenRouter)", @"Mistral Small 3.1 (Free)"];
-    [self.navigationController pushViewController:vc animated:YES];
+    [self.navigationController pushViewController:[[SiriAIOpenRouterAllModelsController alloc] init] animated:YES];
 }
 
 @end
 
-// MARK: - Subpage: Online AI Settings (shown when Wi-Fi or Cellular allowed)
+// MARK: - Subpage: Online AI Settings
 @interface SiriAIOnlineAISettingsController : PSListController
 @end
 
@@ -356,13 +466,7 @@ static void SiriAIStopServerSilently(void) {
 }
 
 - (void)openOpenRouterModels {
-    SiriAIVersionPickerController *vc = [[SiriAIVersionPickerController alloc] init];
-    vc.pageTitle = @"OpenRouter Models";
-    vc.prefKey = @"openrouterModel";
-    vc.defaultVal = @"openai/gpt-4o-mini";
-    vc.modelValues = @[@"openai/gpt-4o-mini", @"anthropic/claude-3.5-haiku", @"meta-llama/llama-3.3-70b-instruct:free", @"deepseek/deepseek-chat", @"google/gemini-2.0-flash-001", @"mistralai/mistral-small-3.1-24b-instruct:free"];
-    vc.modelTitles = @[@"GPT-4o mini (OpenRouter)", @"Claude 3.5 Haiku (OpenRouter)", @"Llama 3.3 70B (Free)", @"DeepSeek Chat (OpenRouter)", @"Gemini 2.0 Flash (OpenRouter)", @"Mistral Small 3.1 (Free)"];
-    [self.navigationController pushViewController:vc animated:YES];
+    [self.navigationController pushViewController:[[SiriAIOpenRouterAllModelsController alloc] init] animated:YES];
 }
 
 @end
