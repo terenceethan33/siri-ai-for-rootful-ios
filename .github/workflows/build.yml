@@ -51,6 +51,29 @@ jobs:
           ldid -S layout/usr/bin/siriai-llama-server
           chmod 755 layout/usr/bin/siriai-llama-server
 
+      - name: Build whisper.cpp CLI (arm64 iOS 15+)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /tmp/whisper.cpp
+          cmake -S /tmp/whisper.cpp -B /tmp/whisper-build \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_MACOSX_BUNDLE=OFF \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=OFF \
+            -DGGML_OPENMP=OFF \
+            -DWHISPER_BUILD_TESTS=OFF \
+            -DWHISPER_BUILD_EXAMPLES=ON \
+            -DWHISPER_BUILD_SERVER=OFF
+          cmake --build /tmp/whisper-build --target whisper-cli -j4 --config Release
+          WBIN_PATH=$(find /tmp/whisper-build -type f \( -name whisper-cli -o -name main \) | head -n 1)
+          test -n "$WBIN_PATH"
+          mkdir -p layout/usr/bin
+          cp "$WBIN_PATH" layout/usr/bin/siriai-whisper-cli
+          ldid -S layout/usr/bin/siriai-whisper-cli
+          chmod 755 layout/usr/bin/siriai-whisper-cli
+
       - name: Build Rootful DEB (iphoneos-arm)
         run: |
           export THEOS="$HOME/theos"
