@@ -54,6 +54,7 @@ jobs:
       - name: Build whisper.cpp CLI (arm64 iOS 15+)
         run: |
           git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git /tmp/whisper.cpp
+          python3 -c 'p="/tmp/whisper.cpp/examples/common-whisper.cpp"; s=open(p).read(); s=s.replace("int ret = system((command + \" \" + std::to_string(voice_id) + \" \" + path).c_str());", "int ret = -1; (void)command; (void)voice_id; (void)path;"); open(p,"w").write(s)'
           cmake -S /tmp/whisper.cpp -B /tmp/whisper-build \
             -DCMAKE_SYSTEM_NAME=iOS \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
