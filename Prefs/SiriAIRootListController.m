@@ -278,144 +278,7 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
 }
 @end
 
-#pragma mark - OpenRouter All Models Controller (Searchable + Tappable)
-
-@interface SiriAIOpenRouterAllModelsController : UITableViewController <UISearchResultsUpdating>
-@property (nonatomic, strong) NSArray<NSDictionary *> *allModels;
-@property (nonatomic, strong) NSArray<NSDictionary *> *filteredModels;
-@property (nonatomic, strong) UISearchController *searchController;
-@property (nonatomic, copy) NSString *selectedModelId;
-@end
-
-@implementation SiriAIOpenRouterAllModelsController
-
-- (NSArray<NSDictionary *> *)fallbackModels {
-    return @[
-        @{@"id": @"openrouter/auto", @"name": @"Auto Router (OpenRouter)", @"free": @NO},
-        @{@"id": @"google/gemma-3-27b-it:free", @"name": @"Gemma 3 27B (Free)", @"free": @YES},
-        @{@"id": @"meta-llama/llama-3.3-70b-instruct:free", @"name": @"Llama 3.3 70B (Free)", @"free": @YES},
-        @{@"id": @"deepseek/deepseek-r1:free", @"name": @"DeepSeek R1 (Free)", @"free": @YES},
-        @{@"id": @"qwen/qwen3-32b:free", @"name": @"Qwen 3 32B (Free)", @"free": @YES},
-        @{@"id": @"google/gemini-2.5-flash", @"name": @"Gemini 2.5 Flash", @"free": @NO},
-        @{@"id": @"openai/gpt-4o-mini", @"name": @"GPT-4o Mini", @"free": @NO},
-        @{@"id": @"anthropic/claude-3.5-sonnet", @"name": @"Claude 3.5 Sonnet", @"free": @NO}
-    ];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = @"OpenRouter Models (beta)";
-
-    NSString *saved = SiriAIPrefValue(@"openrouterModel", @"openrouter/auto");
-    self.selectedModelId = ([saved isKindOfClass:[NSString class]] && saved.length > 0) ? saved : @"openrouter/auto";
-
-    self.allModels = [self fallbackModels];
-    self.filteredModels = self.allModels;
-
-    self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
-    self.searchController.searchResultsUpdater = self;
-    self.searchController.obscuresBackgroundDuringPresentation = NO;
-    self.searchController.searchBar.placeholder = @"Search OpenRouter models...";
-    self.navigationItem.searchController = self.searchController;
-    self.definesPresentationContext = YES;
-
-    [self fetchLiveModels];
-}
-
-- (void)fetchLiveModels {
-    NSURL *url = [NSURL URLWithString:@"https://openrouter.ai/api/v1/models"];
-    if (!url) return;
-
-    __weak typeof(self) weakSelf = self;
-    [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if (error || !data) return;
-        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        NSArray *items = [json isKindOfClass:[NSDictionary class]] ? json[@"data"] : nil;
-        if (![items isKindOfClass:[NSArray class]] || items.count == 0) return;
-
-        NSMutableArray<NSDictionary *> *parsed = [NSMutableArray array];
-        for (NSDictionary *item in items) {
-            if (![item isKindOfClass:[NSDictionary class]]) continue;
-            NSString *modelId = item[@"id"];
-            if (![modelId isKindOfClass:[NSString class]] || modelId.length == 0) continue;
-
-            NSString *name = [item[@"name"] isKindOfClass:[NSString class]] ? item[@"name"] : modelId;
-            BOOL isFree = [modelId hasSuffix:@":free"];
-            NSDictionary *pricing = item[@"pricing"];
-            if ([pricing isKindOfClass:[NSDictionary class]]) {
-                double p = [[NSString stringWithFormat:@"%@", pricing[@"prompt"] ?: @"1"] doubleValue];
-                double c = [[NSString stringWithFormat:@"%@", pricing[@"completion"] ?: @"1"] doubleValue];
-                if (p == 0.0 && c == 0.0) isFree = YES;
-            }
-
-            NSString *display = (isFree && ![name localizedCaseInsensitiveContainsString:@"(Free)"])
-                ? [NSString stringWithFormat:@"%@ (Free)", name]
-                : name;
-            [parsed addObject:@{@"id": modelId, @"name": display, @"free": @(isFree)}];
-        }
-
-        [parsed sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            BOOL fa = [a[@"free"] boolValue];
-            BOOL fb = [b[@"free"] boolValue];
-            if (fa != fb) return fa ? NSOrderedAscending : NSOrderedDescending;
-            return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
-        }];
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (parsed.count > 0) {
-                weakSelf.allModels = parsed;
-                [weakSelf updateSearchResultsForSearchController:weakSelf.searchController];
-            }
-        });
-    }] resume];
-}
-
-- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    NSString *query = [searchController.searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (query.length == 0) {
-        self.filteredModels = self.allModels;
-    } else {
-        NSMutableArray *matches = [NSMutableArray array];
-        for (NSDictionary *m in self.allModels) {
-            if ([m[@"name"] localizedCaseInsensitiveContainsString:query] ||
-                [m[@"id"] localizedCaseInsensitiveContainsString:query]) {
-                [matches addObject:m];
-            }
-        }
-        self.filteredModels = matches;
-    }
-    [self.tableView reloadData];
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.filteredModels.count;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ORCell"]
-        ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ORCell"];
-    NSDictionary *m = self.filteredModels[indexPath.row];
-    cell.textLabel.text = m[@"name"];
-    cell.detailTextLabel.text = m[@"id"];
-    cell.textLabel.textColor = [UIColor labelColor];
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-    cell.userInteractionEnabled = YES;
-    cell.textLabel.enabled = YES;
-    cell.accessoryType = [m[@"id"] isEqualToString:self.selectedModelId] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-    return cell;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    self.selectedModelId = self.filteredModels[indexPath.row][@"id"];
-    SiriAISetPrefValue(@"openrouterModel", self.selectedModelId);
-    SiriAISetPrefValue(@"provider", @"openrouter");
-    [self.tableView reloadData];
-}
-
-@end
-
-#pragma mark - Model Selection Controller
+#pragma mark - Model Selection Controller (2.0~beta4 Style)
 
 @interface SiriAIModelSelectionController : PSListController
 @end
@@ -439,11 +302,6 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
         [gpt setProperty:@YES forKey:@"enabled"];
         [specs addObject:gpt];
 
-        PSSpecifier *orSpec = [PSSpecifier preferenceSpecifierNamed:@"OpenRouter Models (beta)" target:self set:nil get:nil detail:nil cell:PSButtonCell edit:nil];
-        orSpec.buttonAction = @selector(openOpenRouterModels);
-        [orSpec setProperty:@YES forKey:@"enabled"];
-        [specs addObject:orSpec];
-
         PSSpecifier *thinkGrp = [PSSpecifier preferenceSpecifierNamed:@"Gemini Thinking Level" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [specs addObject:thinkGrp];
 
@@ -464,10 +322,6 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
 
 - (void)openChatGPTModels {
     [self.navigationController pushViewController:[[SiriAIChatGPTModelsController alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];
-}
-
-- (void)openOpenRouterModels {
-    [self.navigationController pushViewController:[[SiriAIOpenRouterAllModelsController alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];
 }
 
 - (id)getThinking:(PSSpecifier *)spec {
@@ -815,13 +669,7 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
     }
 
     NSString *provider = SiriAIPrefValue(@"provider", @"gemini");
-    if ([provider isEqualToString:@"openrouter"]) {
-        [self sendOpenAICompatibleRequest:prompt
-                                  urlStr:@"https://openrouter.ai/api/v1/chat/completions"
-                                  apiKey:SiriAIPrefValue(@"openrouterApiKey", @"")
-                                   model:SiriAIPrefValue(@"openrouterModel", @"openrouter/auto")
-                            includeSystem:YES];
-    } else if ([provider isEqualToString:@"openai"]) {
+    if ([provider isEqualToString:@"openai"]) {
         [self sendOpenAICompatibleRequest:prompt
                                   urlStr:@"https://api.openai.com/v1/chat/completions"
                                   apiKey:SiriAIPrefValue(@"openaiApiKey", @"")
