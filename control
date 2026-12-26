@@ -1,6 +1,6 @@
 Package: com.terenceethan33.siriai
 Name: SiriAI
-Version: 2.0~beta5
+Version: 2.0~betaPATCHED
 Architecture: iphoneos-arm
 Description: Replace Siri responses with Gemini, ChatGPT (beta), OpenRouter (beta), or Local AI (A10+ beta) on rootful iOS 15.0–16.x.
 Maintainer: terenceethan33
