@@ -447,7 +447,7 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
         PSSpecifier *thinkGrp = [PSSpecifier preferenceSpecifierNamed:@"Gemini Thinking Level" target:nil set:nil get:nil detail:nil cell:PSGroupCell edit:nil];
         [specs addObject:thinkGrp];
 
-        PSSpecifier *think = [PSSpecifier preferenceSpecifierNamed:@"Thinking" target:self set:@selector(setThinking:specifier:) get:@selector(getThinking:) detail:nil cell:PSListItemsController ? PSLinkListCell : PSLinkListCell edit:nil];
+        PSSpecifier *think = [PSSpecifier preferenceSpecifierNamed:@"Thinking" target:self set:@selector(setThinking:specifier:) get:@selector(getThinking:) detail:NSClassFromString(@"PSListItemsController") cell:PSLinkListCell edit:nil];
         [think setProperty:@"geminiThinking" forKey:@"key"];
         [think setProperty:@"LOW" forKey:@"default"];
         [think setValues:@[@"MINIMAL", @"LOW", @"MEDIUM", @"HIGH"] titles:@[@"Minimal", @"Low", @"Medium", @"High"]];
@@ -485,7 +485,6 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
 @interface SiriAILocalAISettingsController : PSListController <NSURLSessionDownloadDelegate>
 @property (nonatomic, strong) NSDictionary *downloadingModel;
 @property (nonatomic, strong) NSURLSessionDownloadTask *downloadTask;
-@property (nonatomic, assign) float downloadProgress;
 @end
 
 @implementation SiriAILocalAISettingsController
@@ -661,7 +660,7 @@ static NSArray<NSDictionary *> *SiriAILocalModelsList(void) {
             }
         }
         if (values.count > 0) {
-            PSSpecifier *voiceSpec = [PSSpecifier preferenceSpecifierNamed:@"Voice" target:self set:@selector(setVoice:specifier:) get:@selector(getVoice:) detail:nil cell:PSLinkListCell edit:nil];
+            PSSpecifier *voiceSpec = [PSSpecifier preferenceSpecifierNamed:@"Voice" target:self set:@selector(setVoice:specifier:) get:@selector(getVoice:) detail:NSClassFromString(@"PSListItemsController") cell:PSLinkListCell edit:nil];
             [voiceSpec setValues:values titles:titles];
             [specs addObject:voiceSpec];
         }
